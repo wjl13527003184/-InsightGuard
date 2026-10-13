@@ -15,7 +15,7 @@ from app.core import errors as E
 from app.core.config import settings
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingPost, YuqingPostTerm
-from app.services import embedding_service, post_service
+from app.services import collect_service, embedding_service, post_service
 from app.services.matcher import segment
 
 MAX_QUERY_LENGTH = 100
@@ -58,6 +58,51 @@ def index_stats(db: Session) -> dict[str, Any]:
         "totalPosts": total_posts,
         "coverage": round(indexed_posts * 100 / total_posts, 2) if total_posts else 0.0,
     }
+
+
+def rebuild_index(db: Session, *, limit: int = 2000) -> dict[str, Any]:
+    """为缺失倒排索引的舆情补写分词表（FR-026 运维动作）。
+
+    原实现内联在路由 `POST /search/rebuild-index` 中，且直接调用 collect_service
+    的私有函数；这里下沉到 service 层并改用公开 API。
+    """
+    indexed = select(YuqingPostTerm.post_id)
+    rows = (
+        db.execute(
+            select(YuqingPost)
+            .where(YuqingPost.deleted_at.is_(None), YuqingPost.id.notin_(indexed))
+            .order_by(YuqingPost.id.desc())
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+
+    written = 0
+    for post in rows:
+        raw = collect_service.RawPost(
+            title=post.title,
+            content=post.content,
+            author=post.author,
+            author_id=post.author_id,
+            platform_code=post.platform_code,
+        )
+        collect_service.index_terms(db, post.id, raw)
+        written += 1
+    db.flush()
+    return {"indexedPosts": written, "remaining": max(0, len(rows) - written)}
+
+
+def semantic_status(db: Session) -> dict[str, Any]:
+    """语义检索状态：模型 / 向量数 / 待补齐 / 覆盖率（EDGE-020）。"""
+    status = embedding_service.status(db)
+    total = int(
+        db.execute(
+            select(func.count()).select_from(YuqingPost).where(YuqingPost.deleted_at.is_(None))
+        ).scalar_one()
+    )
+    coverage = round(status["cachedVectors"] * 100 / total, 2) if total else 0.0
+    return {**status, "totalPosts": total, "coverage": coverage}
 
 
 def keyword_search(
@@ -105,7 +150,7 @@ def keyword_search(
 
     items = []
     for post, analysis, _status, subject_word in rows:
-        item = post_service._row_to_dict(post, analysis, None, subject_word)
+        item = post_service.row_to_dict(post, analysis, None, subject_word)
         item["matchHits"] = hits.get(post.id, 0)
         item["matchedTerms"] = [term for term in terms if term in f"{post.title}{post.content}"]
         items.append(item)

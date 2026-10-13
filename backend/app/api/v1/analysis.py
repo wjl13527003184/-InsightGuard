@@ -185,25 +185,7 @@ def embed_post(
     _: Annotated[CurrentUser, Depends(require_permission("search:semantic", "analysis:view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    from sqlalchemy import select
-
-    from app.models.post import YuqingAnalysis, YuqingPost
-
-    post = db.get(YuqingPost, post_id)
-    if post is None or post.deleted_at is not None:
-        from app.core import errors as E
-
-        raise E.not_found("舆情不存在")
-    analysis = db.execute(
-        select(YuqingAnalysis).where(YuqingAnalysis.post_id == post_id)
-    ).scalar_one_or_none()
-    if analysis is None:
-        from app.core import errors as E
-
-        raise E.conflict("该舆情尚未完成分析，无法生成向量")
-    embedding_service.embed_one(db, analysis, post)
-    db.flush()
-    return ok({"postId": post_id, "embeddingModel": analysis.embedding_model})
+    return ok(embedding_service.embed_post(db, post_id))
 
 
 @router.post("/analysis/embedding/run", summary="批量补齐语义向量（异步任务）")

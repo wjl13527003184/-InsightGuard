@@ -302,6 +302,27 @@ def embed_one(db: Session, analysis: YuqingAnalysis, post: YuqingPost) -> None:
     invalidate()
 
 
+def embed_post(db: Session, post_id: int) -> dict[str, Any]:
+    """为单条舆情生成/刷新语义向量（FR-027）。
+
+    校验职责一并收口到 service：舆情不存在或已软删除 → 404；尚未完成分析 → 409。
+    原先这三段（取舆情 + 取分析 + 调用 embed_one）散在路由 `POST /posts/{id}/embedding` 中。
+    """
+    from app.core import errors as E
+
+    post = db.get(YuqingPost, post_id)
+    if post is None or post.deleted_at is not None:
+        raise E.not_found("舆情不存在")
+    analysis = db.execute(
+        select(YuqingAnalysis).where(YuqingAnalysis.post_id == post_id)
+    ).scalar_one_or_none()
+    if analysis is None:
+        raise E.conflict("该舆情尚未完成分析，无法生成向量")
+    embed_one(db, analysis, post)
+    db.flush()
+    return {"postId": post_id, "embeddingModel": analysis.embedding_model}
+
+
 def pending_count(db: Session) -> int:
     return int(
         db.execute(
@@ -372,7 +393,7 @@ def semantic_search(
         if payload is None:
             continue
         post, analysis, subject_word = payload
-        item = post_service._row_to_dict(post, analysis, None, subject_word)
+        item = post_service.row_to_dict(post, analysis, None, subject_word)
         item["similarity"] = round(score_map.get(post_id, 0.0), 4)
         item["matchedTerms"] = []
         results.append(item)

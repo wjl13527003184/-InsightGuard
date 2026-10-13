@@ -119,20 +119,7 @@ def retry(
     user: Annotated[CurrentUser, Depends(require_permission("report:create"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    task = report_service.get_task(db, task_id)
-    from app.core import errors as E
-
-    if task.status == "running":
-        raise E.state_conflict("报表正在生成中，请稍后查看结果")
-    task.status = "queued"
-    task.error_msg = None
-    task.finished_at = None
-    db.flush()
-    db.commit()  # 后台任务在独立会话中执行，需先可见
-    from app.tasks import executor
-
-    executor.submit(report_service.run_report, task_id)
-    db.refresh(task)
+    task = report_service.retry_task(db, task_id)
     audit.record(
         db, module="reports", action="retry", user=user, target_type="report_task",
         target_id=task_id, request=request,
@@ -147,16 +134,7 @@ def delete_report(
     user: Annotated[CurrentUser, Depends(require_permission("report:create"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    from app.core.timeutil import now
-
-    task = report_service.get_task(db, task_id)
-    if task.file_path and os.path.exists(task.file_path):
-        try:
-            os.remove(task.file_path)
-        except OSError:
-            pass
-    task.deleted_at = now()
-    db.flush()
+    report_service.delete_task(db, task_id)
     audit.record(
         db, module="reports", action="delete", user=user, target_type="report_task",
         target_id=task_id, request=request,

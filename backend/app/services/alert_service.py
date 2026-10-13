@@ -679,6 +679,71 @@ def retry_notification(db: Session, alert_id: int, channel: str) -> AlertSendLog
     return log
 
 
+def test_notify(db: Session, channels: list[str], title: str) -> list[AlertSendLog]:
+    """通道连通性测试：临时预警记录落库 → 发送 → 立即删除，仅保留发送日志。
+
+    原先这段 add/flush → dispatch → delete/flush 的手工事务写在路由里，
+    一旦中间抛错就会留下未清理的临时预警记录，故下沉到 service 统一管理。
+    """
+    import uuid
+
+    duty = resolve_duty(db)
+    alert = AlertRecord(
+        post_id=0,
+        event_id="channel-test",
+        silence_key=uuid.uuid4().hex,
+        level="low",
+        risk_score=0,
+        channels=",".join(channels),
+        status=STATUS_PENDING,
+        silent_until=now(),
+        duty_user_id=duty.get("userId"),
+        title=title,
+    )
+    # 测试记录不参与唯一键约束，直接落库后删除，仅保留发送日志
+    db.add(alert)
+    db.flush()
+    try:
+        logs = dispatch_notifications(db, alert, duty)
+    finally:
+        db.delete(alert)
+        db.flush()
+    return logs
+
+
+def alert_detail(db: Session, alert_id: int) -> dict[str, Any]:
+    """预警详情：记录本身 + 关联舆情（含分析结果）+ 发送明细（FR-030）。"""
+    from app.services import post_service  # 延迟导入：post_service 依赖本模块，避免循环
+
+    alert = db.get(AlertRecord, alert_id)
+    if alert is None or alert.deleted_at is not None:
+        raise E.not_found("预警记录不存在")
+
+    post = db.get(YuqingPost, alert.post_id) if alert.post_id else None
+    analysis = None
+    if post is not None:
+        analysis = db.execute(
+            select(YuqingAnalysis).where(YuqingAnalysis.post_id == post.id)
+        ).scalar_one_or_none()
+
+    return {
+        "id": alert.id,
+        "level": alert.level,
+        "riskScore": alert.risk_score,
+        "status": alert.status,
+        "channels": [item for item in (alert.channels or "").split(",") if item],
+        "silenceKey": alert.silence_key,
+        "silentUntil": alert.silent_until.strftime("%Y-%m-%d %H:%M:%S") if alert.silent_until else None,
+        "dutyUserId": alert.duty_user_id,
+        "ackAt": alert.ack_at.strftime("%Y-%m-%d %H:%M:%S") if alert.ack_at else None,
+        "handledAt": alert.handled_at.strftime("%Y-%m-%d %H:%M:%S") if alert.handled_at else None,
+        "revokeReason": alert.revoke_reason,
+        "createdAt": alert.created_at.strftime("%Y-%m-%d %H:%M:%S") if alert.created_at else None,
+        "post": post_service.row_to_dict(post, analysis, None, None) if post else None,
+        "notifications": list_notifications(db, alert_id),
+    }
+
+
 def alert_overview(db: Session, start, end) -> dict[str, Any]:
     total = db.execute(
         select(func.count()).select_from(AlertRecord).where(
@@ -721,6 +786,6 @@ __all__ = [
     "list_rules", "rules_as_dicts", "update_rules", "validate_rules", "resolve_level",
     "resolve_duty", "list_duty", "upsert_duty", "delete_duty",
     "trigger", "revoke_by_post", "list_alerts", "ack_alert",
-    "list_notifications", "retry_notification", "alert_overview",
+    "list_notifications", "retry_notification", "alert_overview", "alert_detail", "test_notify",
     "LEVEL_RANK", "STATUS_PENDING", "STATUS_ACKED", "STATUS_HANDLED", "STATUS_REVOKED",
 ]

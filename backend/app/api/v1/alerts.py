@@ -229,30 +229,7 @@ def test_notify(
     user: Annotated[CurrentUser, Depends(require_permission("alert:rule", "system:channel"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    import uuid
-
-    from app.core.timeutil import now
-    from app.models.alert import AlertRecord
-
-    duty = alert_service.resolve_duty(db)
-    alert = AlertRecord(
-        post_id=0,
-        event_id="channel-test",
-        silence_key=uuid.uuid4().hex,
-        level="low",
-        risk_score=0,
-        channels=",".join(payload.channels),
-        status="pending",
-        silent_until=now(),
-        duty_user_id=duty.get("userId"),
-        title=payload.title,
-    )
-    # 测试记录不参与唯一键约束，直接落库后删除，仅保留发送日志
-    db.add(alert)
-    db.flush()
-    logs = alert_service.dispatch_notifications(db, alert, duty)
-    db.delete(alert)
-    db.flush()
+    logs = alert_service.test_notify(db, payload.channels, payload.title)
     audit.record(
         db, module="alert", action="test-notify", user=user, after={"channels": payload.channels},
         request=request,
@@ -275,38 +252,4 @@ def alert_detail(
     _: Annotated[CurrentUser, Depends(require_permission("alert:view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    from sqlalchemy import select
-
-    from app.models.alert import AlertRecord
-    from app.models.post import YuqingAnalysis, YuqingPost
-    from app.services import post_service
-
-    alert = db.get(AlertRecord, alert_id)
-    if alert is None or alert.deleted_at is not None:
-        from app.core import errors as E
-
-        raise E.not_found("预警记录不存在")
-
-    post = db.get(YuqingPost, alert.post_id) if alert.post_id else None
-    analysis = None
-    if post is not None:
-        analysis = db.execute(
-            select(YuqingAnalysis).where(YuqingAnalysis.post_id == post.id)
-        ).scalar_one_or_none()
-
-    return ok({
-        "id": alert.id,
-        "level": alert.level,
-        "riskScore": alert.risk_score,
-        "status": alert.status,
-        "channels": [item for item in (alert.channels or "").split(",") if item],
-        "silenceKey": alert.silence_key,
-        "silentUntil": alert.silent_until.strftime("%Y-%m-%d %H:%M:%S") if alert.silent_until else None,
-        "dutyUserId": alert.duty_user_id,
-        "ackAt": alert.ack_at.strftime("%Y-%m-%d %H:%M:%S") if alert.ack_at else None,
-        "handledAt": alert.handled_at.strftime("%Y-%m-%d %H:%M:%S") if alert.handled_at else None,
-        "revokeReason": alert.revoke_reason,
-        "createdAt": alert.created_at.strftime("%Y-%m-%d %H:%M:%S") if alert.created_at else None,
-        "post": post_service._row_to_dict(post, analysis, None, None) if post else None,
-        "notifications": alert_service.list_notifications(db, alert_id),
-    })
+    return ok(alert_service.alert_detail(db, alert_id))

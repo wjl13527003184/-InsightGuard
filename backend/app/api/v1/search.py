@@ -5,15 +5,13 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.deps import CurrentUser, require_permission
 from app.core.response import ok
 from app.core.timeutil import parse_datetime
 from app.db.session import get_db
-from app.models.post import YuqingPost, YuqingPostTerm
-from app.services import audit, collect_service, post_service, search_service
+from app.services import audit, search_service
 from app.services.matcher import segment
 
 router = APIRouter(tags=["检索"])
@@ -79,27 +77,11 @@ def rebuild_index(
     db: Annotated[Session, Depends(get_db)],
     limit: int = Query(default=2000, ge=1, le=20000),
 ) -> dict:
-    indexed = select(YuqingPostTerm.post_id)
-    rows = db.execute(
-        select(YuqingPost)
-        .where(YuqingPost.deleted_at.is_(None), YuqingPost.id.notin_(indexed))
-        .order_by(YuqingPost.id.desc())
-        .limit(limit)
-    ).scalars().all()
-
-    written = 0
-    for post in rows:
-        raw = collect_service.RawPost(
-            title=post.title, content=post.content, author=post.author,
-            author_id=post.author_id, platform_code=post.platform_code,
-        )
-        collect_service._index_terms(db, post.id, raw)
-        written += 1
-    db.flush()
+    result = search_service.rebuild_index(db, limit=limit)
     audit.record(
-        db, module="search", action="rebuild-index", user=user, after={"posts": written}, request=request
+        db, module="search", action="rebuild-index", user=user, after=result, request=request
     )
-    return ok({"indexedPosts": written, "remaining": max(0, len(rows) - written)})
+    return ok(result)
 
 
 @router.post("/search/tokenize", summary="分词预览（调试与规则调试用）")
@@ -119,12 +101,4 @@ def semantic_status(
     _: Annotated[CurrentUser, Depends(require_permission("search:semantic", "analysis:view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    from app.services import embedding_service
-
-    status = embedding_service.status(db)
-    total = int(
-        db.execute(
-            select(func.count()).select_from(YuqingPost).where(YuqingPost.deleted_at.is_(None))
-        ).scalar_one()
-    )
-    return ok({**status, "totalPosts": total, "coverage": round(status["cachedVectors"] * 100 / total, 2) if total else 0.0})
+    return ok(search_service.semantic_status(db))

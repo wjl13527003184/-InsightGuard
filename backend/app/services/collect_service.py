@@ -304,8 +304,11 @@ def _source_weight(db: Session, platform_code: str) -> float:
     return float(by_name.weight or 1) if by_name else 1.0
 
 
-def _index_terms(db: Session, post_id: int, post: RawPost) -> None:
-    """写入倒排表，支撑关键词检索与统计（R-05）。"""
+def index_terms(db: Session, post_id: int, post: RawPost) -> None:
+    """写入倒排表，支撑关键词检索与统计（R-05）。
+
+    公开 API：供采集入库与「重建索引」共同使用（原为私有函数 `_index_terms`）。
+    """
     rows: list[dict[str, Any]] = []
     for field_name, text in (("title", post.title), ("content", post.content), ("author", post.author or "")):
         if not text:
@@ -402,7 +405,7 @@ def ingest_batch(
             publish_time=publish_time,
             risk_score=analysis.risk_score,
         )
-        _index_terms(db, entity.id, post)
+        index_terms(db, entity.id, post)
 
         stats.inserted += 1
         if match.subject_id:

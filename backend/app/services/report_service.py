@@ -23,7 +23,7 @@ from app.models.alert import AlertRecord, DispatchOrder
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingPost
 from app.models.task import ReportTask
-from app.services import alert_service, cluster_service, config_service, dashboard_service
+from app.services import alert_service, cluster_service, config_service, dashboard_service, stats
 from app.services.dashboard_service import distribution, kpi, trend
 
 logger = get_logger(__name__)
@@ -91,6 +91,39 @@ def create_task(
     executor.submit(run_report, task_id)
     db.refresh(task)
     return task
+
+
+def retry_task(db: Session, task_id: int) -> ReportTask:
+    """把失败/已完成的报表任务重新排队并提交后台执行（FR-035）。
+
+    原先这段「校验状态 → 改字段 → flush → commit → 提交线程池」写在路由里，
+    事务边界与状态机分散在两层；这里与 `create_task` 保持同一套写法。
+    """
+    task = get_task(db, task_id)
+    if task.status == "running":
+        raise E.state_conflict("报表正在生成中，请稍后查看结果")
+    task.status = "queued"
+    task.error_msg = None
+    task.finished_at = None
+    db.flush()
+    db.commit()  # 后台任务在独立会话中执行，需先可见
+    from app.tasks import executor
+
+    executor.submit(run_report, task_id)
+    db.refresh(task)
+    return task
+
+
+def delete_task(db: Session, task_id: int) -> None:
+    """软删除报表任务记录，并清理已生成的文件（FR-036）。"""
+    task = get_task(db, task_id)
+    if task.file_path and os.path.exists(task.file_path):
+        try:
+            os.remove(task.file_path)
+        except OSError as exc:  # pragma: no cover - 文件被占用等边缘情况
+            logger.warning("报表文件清理失败", extra={"path": task.file_path, "error": str(exc)})
+    task.deleted_at = now()
+    db.flush()
 
 
 def run_report(task_id: int) -> None:
@@ -234,12 +267,8 @@ def dept_stats(db: Session, start: datetime, end: datetime) -> list[dict[str, An
         .select_from(YuqingPost)
         .join(MonitorSubject, MonitorSubject.id == YuqingPost.subject_id)
         .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
-        .where(
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
-            YuqingPost.collect_time >= start,
-            YuqingPost.collect_time < end,
-        )
+        # 与看板共用同一份有效数据口径，保证报表与看板数字一致（AGENTS.md 硬性约束 #2）
+        .where(*stats.effective_conditions(start, end))
         .group_by(MonitorSubject.owner_dept)
     ).all()
     return [
