@@ -5,7 +5,7 @@
     <div v-else class="detail-wrap">
       <!-- 头部信息 -->
       <el-descriptions :column="columns" border size="small">
-        <el-descriptions-item label="来源平台">{{ detail.platformCode }}</el-descriptions-item>
+        <el-descriptions-item label="来源平台">{{ platformName(detail.platformCode) }}</el-descriptions-item>
         <el-descriptions-item label="作者">{{ detail.author || '-' }}</el-descriptions-item>
         <el-descriptions-item label="发布时间">{{ formatDateTime(detail.publishTime) }}</el-descriptions-item>
         <el-descriptions-item label="入库时间">{{ formatDateTime(detail.collectTime) }}</el-descriptions-item>
@@ -257,6 +257,7 @@ import { analysisApi, dispatchApi, postApi, systemApi } from '@/api'
 import PropagationGraph from '@/components/PropagationGraph.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { useUserStore } from '@/stores/user'
 import { ALERT_LEVEL, ALERT_STATUS, CHANNEL_LABELS, DEPT_OPTIONS, DISPATCH_STATUS, PRIORITY_OPTIONS } from '@/utils/constants'
 import { formatDateTime } from '@/utils/format'
@@ -268,6 +269,7 @@ const emit = defineEmits<{
 }>()
 
 const userStore = useUserStore()
+const { load: loadPlatforms, platformName } = usePlatformOptions()
 
 const detail = ref<Record<string, any> | null>(null)
 const propagation = ref<Record<string, any>>({})
@@ -426,6 +428,7 @@ watch(
       review.value = null
       loadOperators()
       load()
+      loadPlatforms()
     }
   },
   { immediate: true },

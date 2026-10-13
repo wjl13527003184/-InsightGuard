@@ -78,7 +78,7 @@
             <el-table-column label="预警标题" min-width="240" show-overflow-tooltip>
               <template #default="{ row }">
                 <div class="cell-title">{{ row.title || '-' }}</div>
-                <div class="yq-muted">平台 {{ row.platformCode || '-' }} · 舆情 #{{ row.postId }}</div>
+                <div class="yq-muted">平台 {{ platformName(row.platformCode) }} · 舆情 #{{ row.postId }}</div>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="100">
@@ -430,11 +430,13 @@ import PagerBar from '@/components/PagerBar.vue'
 import StatCard from '@/components/StatCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { useUserStore } from '@/stores/user'
 import { ALERT_LEVEL, ALERT_STATUS, CHANNEL_LABELS, SEND_STATUS } from '@/utils/constants'
 import { formatDateTime, riskColor } from '@/utils/format'
 
 const userStore = useUserStore()
+const { load: loadPlatforms, platformName } = usePlatformOptions()
 
 const activeTab = ref('list')
 const days = ref(7)
@@ -721,7 +723,7 @@ async function runTest() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadOverview(), loadList()])
+  await Promise.all([loadOverview(), loadList(), loadPlatforms()])
 })
 </script>
 

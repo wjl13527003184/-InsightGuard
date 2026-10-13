@@ -122,7 +122,9 @@
             />
           </template>
         </el-table-column>
-        <el-table-column prop="platformCode" label="来源" width="90" />
+        <el-table-column label="来源" width="90">
+          <template #default="{ row }">{{ platformName(row.platformCode) }}</template>
+        </el-table-column>
         <el-table-column label="发布时间" width="140">
           <template #default="{ row }">{{ formatDateTime(row.publishTime) }}</template>
         </el-table-column>
@@ -288,6 +290,7 @@ import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import { usePagedList } from '@/composables/usePagedList'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { useUserStore } from '@/stores/user'
 import {
   DEPT_OPTIONS,
@@ -299,6 +302,8 @@ import { formatDateTime, formatNumber, truncate } from '@/utils/format'
 
 const route = useRoute()
 const userStore = useUserStore()
+// 来源列展示中文平台名，字典复用筛选条件下拉已拉取的平台列表
+const { seed: seedPlatforms, load: loadPlatforms, platformName } = usePlatformOptions()
 
 const exporting = ref(false)
 const importing = ref(false)
@@ -389,9 +394,11 @@ async function loadOptions() {
     const [filterOptions, template] = await Promise.all([postApi.filterOptions(), collectApi.templates()])
     Object.assign(options, filterOptions)
     Object.assign(limits, (template as Record<string, any>).limits ?? {})
+    seedPlatforms(options.platforms as Record<string, any>[])
   } catch {
     /* 忽略 */
   }
+  await loadPlatforms()
 }
 
 function openDetail(id: number) {

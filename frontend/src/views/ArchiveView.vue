@@ -46,7 +46,7 @@
         <el-table-column label="舆情标题" min-width="240" show-overflow-tooltip>
           <template #default="{ row }">
             <div class="cell-title">{{ row.postTitle || '-' }}</div>
-            <div class="yq-muted">舆情 #{{ row.postId }} · {{ row.platformCode || '-' }}</div>
+            <div class="yq-muted">舆情 #{{ row.postId }} · {{ platformName(row.platformCode) }}</div>
           </template>
         </el-table-column>
         <el-table-column prop="dept" label="责任部门" width="120" />
@@ -101,8 +101,11 @@ import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { DEPT_OPTIONS, DISPATCH_STATUS } from '@/utils/constants'
 import { formatDateTime, riskColor } from '@/utils/format'
+
+const { load: loadPlatforms, platformName } = usePlatformOptions()
 
 const dateRange = ref<[string, string] | null>(null)
 const filters = reactive({ dept: '', keyword: '' })
@@ -139,7 +142,9 @@ function openDetail(row: Record<string, any>) {
   detailVisible.value = true
 }
 
-onMounted(load)
+onMounted(async () => {
+  await Promise.all([load(), loadPlatforms()])
+})
 </script>
 
 <style scoped>

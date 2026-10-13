@@ -49,7 +49,9 @@
             </el-link>
           </template>
         </el-table-column>
-        <el-table-column prop="platformCode" label="平台" width="100" />
+        <el-table-column label="平台" width="100">
+          <template #default="{ row }">{{ platformName(row.platformCode) }}</template>
+        </el-table-column>
         <el-table-column label="风险分" width="90">
           <template #default="{ row }">
             <el-tag size="small" effect="dark" :color="riskColor(row.riskScore)">{{ row.riskScore ?? '-' }}</el-tag>
@@ -147,6 +149,7 @@ import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import StatCard from '@/components/StatCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { useUserStore } from '@/stores/user'
 import {
   ARCHIVABLE_STATUSES,
@@ -158,6 +161,7 @@ import {
 import { dictLabel, formatDateTime, riskColor, truncate } from '@/utils/format'
 
 const userStore = useUserStore()
+const { load: loadPlatforms, platformName } = usePlatformOptions()
 
 const filters = reactive<{ status: string }>({ status: '' })
 const todo = ref<Record<string, any>>({})
@@ -236,7 +240,9 @@ function openPost(id?: number) {
   detailVisible.value = true
 }
 
-onMounted(loadAll)
+onMounted(async () => {
+  await Promise.all([loadAll(), loadPlatforms()])
+})
 </script>
 
 <style scoped>

@@ -19,7 +19,7 @@
         <div class="panel-block">
           <div class="block-title">平台分布</div>
           <div v-for="item in data.platformDistribution || []" :key="item.name" class="dist-item">
-            <span>{{ item.name }}</span>
+            <span>{{ platformName(item.name) }}</span>
             <el-progress
               :percentage="percent(item.value)"
               :stroke-width="8"
@@ -44,6 +44,7 @@ import type { EChartsCoreOption } from 'echarts/core'
 import { computed, ref } from 'vue'
 
 import { useEcharts } from '@/composables/useEcharts'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { TREND_LABELS } from '@/utils/constants'
 import { riskColor } from '@/utils/format'
 
@@ -70,6 +71,9 @@ const props = defineProps<{
     trend?: string
   }
 }>()
+
+const { load: loadPlatforms, platformName } = usePlatformOptions()
+void loadPlatforms()
 
 const nodes = computed(() => props.data.nodes || [])
 const trendType = computed(() => TREND_LABELS[props.data.trend || ''] || 'info')
@@ -106,7 +110,8 @@ const option = computed<EChartsCoreOption>(() => ({
       ],
       data: nodes.value.map((node) => ({
         id: String(node.id),
-        name: node.name,
+        // 平台节点后端存的是编码，图上展示中文名
+        name: node.type === 'platform' ? platformName(node.platformCode) : node.name,
         value: node.influenceScore,
         symbolSize: Math.max(16, Math.min(56, 16 + node.influenceScore * 0.4)),
         category: node.type === 'platform' ? 0 : node.isKol ? 1 : 2,

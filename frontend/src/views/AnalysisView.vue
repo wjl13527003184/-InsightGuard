@@ -169,9 +169,12 @@ import ChartCard from '@/components/ChartCard.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import StatCard from '@/components/StatCard.vue'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { hbarOption, pieOption, toPairs, type Pair } from '@/utils/chartOptions'
 import { EMOTION_COLORS, LEVEL_COLORS, SENSE_LEVELS } from '@/utils/constants'
 import { formatDateTime, formatNumber, truncate } from '@/utils/format'
+
+const { load: loadPlatforms, platformName } = usePlatformOptions()
 
 const filters = reactive<{ days: number; subjectId: number | null }>({ days: 7, subjectId: null })
 const loading = reactive({ status: false, overview: false, embedding: false })
@@ -240,7 +243,13 @@ const coveragePercent = computed(() => {
 
 const levelOption = computed(() => pieOption(toPairs(overview.value?.levelDistribution), LEVEL_COLORS))
 const emotionOption = computed(() => pieOption(emotionDistribution.value, EMOTION_COLORS))
-const platformOption = computed(() => hbarOption(toPairs(overview.value?.platformOverview), '#2b6cb0'))
+// 后端按 platform_code 聚合，图表里统一换成中文平台名
+const platformOption = computed(() =>
+  hbarOption(
+    toPairs(overview.value?.platformOverview).map((item) => ({ ...item, name: platformName(item.name) })),
+    '#2b6cb0',
+  ),
+)
 const trendOption = computed(() => hbarOption(toPairs(overview.value?.trendDistribution), '#E6A23C'))
 
 const clusterDetailKeywords = computed(() => parseKeywords(clusterDetailData.value?.keywords))
@@ -423,7 +432,7 @@ function openPost(id: number) {
 }
 
 onMounted(async () => {
-  await Promise.all([loadStatus(), loadSubjects()])
+  await Promise.all([loadStatus(), loadSubjects(), loadPlatforms()])
   await loadAll()
 })
 

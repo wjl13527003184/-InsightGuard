@@ -78,7 +78,7 @@
             <div class="result-snippet" v-html="renderSnippet(item)" />
             <div class="result-meta">
               <span class="yq-muted">
-                {{ item.platformCode || '-' }} · {{ item.author || '匿名' }} · {{ formatDateTime(item.publishTime) }}
+                {{ platformName(item.platformCode) }} · {{ item.author || '匿名' }} · {{ formatDateTime(item.publishTime) }}
               </span>
               <RiskTags
                 :risk-score="item.riskScore"
@@ -136,8 +136,11 @@ import { postApi, searchApi } from '@/api'
 import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { PAGE_LAYOUT_WITH_JUMPER } from '@/utils/constants'
 import { formatDateTime, formatNumber, highlight, toDateRange, truncate } from '@/utils/format'
+
+const { seed: seedPlatforms, platformName } = usePlatformOptions()
 
 const form = reactive({
   q: '',
@@ -239,6 +242,7 @@ async function loadPlatforms() {
   try {
     const data = await postApi.filterOptions()
     platforms.value = ((data as Record<string, any>).platforms ?? []) as Record<string, any>[]
+    seedPlatforms(platforms.value)
   } catch {
     platforms.value = []
   }

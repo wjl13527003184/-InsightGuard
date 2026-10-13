@@ -25,7 +25,9 @@
             <div class="cell-title">{{ row.title || '-' }}</div>
           </template>
         </el-table-column>
-        <el-table-column prop="platformCode" label="平台" width="110" />
+        <el-table-column label="平台" width="110">
+          <template #default="{ row }">{{ platformName(row.platformCode) }}</template>
+        </el-table-column>
         <el-table-column label="命中负面词" min-width="200">
           <template #default="{ row }">
             <span v-if="!row.matchedWords?.length" class="yq-muted">-</span>
@@ -75,10 +77,12 @@ import { Refresh } from '@element-plus/icons-vue'
 import { postApi } from '@/api'
 import PagerBar from '@/components/PagerBar.vue'
 import { usePagedList } from '@/composables/usePagedList'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import { useUserStore } from '@/stores/user'
 import { formatDateTime } from '@/utils/format'
 
 const userStore = useUserStore()
+const { load: loadPlatforms, platformName } = usePlatformOptions()
 
 const restoring = ref<number | null>(null)
 const { rows, total, page, pageSize, loading, load, reload } = usePagedList({
@@ -98,7 +102,9 @@ async function restore(row: Record<string, any>) {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await Promise.all([load(), loadPlatforms()])
+})
 </script>
 
 <style scoped>

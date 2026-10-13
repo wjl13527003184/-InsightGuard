@@ -97,7 +97,9 @@
             class="clickable-table"
           >
             <el-table-column prop="title" label="标题" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="platformCode" label="来源" width="90" />
+            <el-table-column label="来源" width="90">
+              <template #default="{ row }">{{ platformName(row.platformCode) }}</template>
+            </el-table-column>
             <el-table-column prop="publishTime" label="发布时间" width="140" />
             <el-table-column label="判定" width="230">
               <template #default="{ row }">
@@ -141,6 +143,7 @@ import AiAskPanel from '@/components/AiAskPanel.vue'
 import ChartCard from '@/components/ChartCard.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
+import { usePlatformOptions } from '@/composables/usePlatformOptions'
 import StatCard from '@/components/StatCard.vue'
 import {
   gaugeOption as buildGaugeOption,
@@ -154,6 +157,7 @@ import { ALERT_LEVEL, LEVEL_COLORS } from '@/utils/constants'
 import { formatNumber, riskColor, truncate } from '@/utils/format'
 
 const router = useRouter()
+const { seed: seedPlatforms, load: loadPlatforms, platformName } = usePlatformOptions()
 
 const filters = reactive<{ days: number; platform: string; subjectId: number | null }>({
   days: 7,
@@ -196,7 +200,13 @@ const levelOption = computed(() =>
   pieOption(toPairs(data.value?.levelDistribution), LEVEL_COLORS),
 )
 
-const platformOption = computed(() => hbarOption(toPairs(data.value?.platformDistribution), '#2b6cb0'))
+// 后端按 platform_code 聚合，图表里统一换成中文平台名
+const platformOption = computed(() =>
+  hbarOption(
+    toPairs(data.value?.platformDistribution).map((item) => ({ ...item, name: platformName(item.name) })),
+    '#2b6cb0',
+  ),
+)
 
 async function loadAll() {
   loading.overview = true
@@ -226,6 +236,7 @@ async function loadMeta() {
       keywordApi.listSubjects({ pageSize: 100 }),
     ])
     platforms.value = platformList as unknown as Record<string, any>[]
+    seedPlatforms(platforms.value)
     subjects.value = subjectData.items as Record<string, any>[]
     refreshSeconds.value = Number(meta.refreshSeconds ?? 30)
     realtimeMinutes.value = Number(meta.realtimeMinutes ?? 5)
@@ -257,6 +268,8 @@ function stopTimer() {
 
 onMounted(async () => {
   await loadMeta()
+  // 字典已由 loadMeta 注入时此处直接返回，元信息失败时才真正发起请求
+  await loadPlatforms()
   await loadAll()
   startTimer()
 })
