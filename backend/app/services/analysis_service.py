@@ -23,7 +23,7 @@ from app.core.constants import (
 from app.core.logging import get_logger
 from app.core.timeutil import now
 from app.models.post import YuqingAnalysis, YuqingPost
-from app.services import config_service, llm
+from app.services import config_service, llm, stats
 from app.services.matcher import MatchOutcome
 from app.services.scoring import (
     LEVEL_COMPLAINT,
@@ -244,11 +244,8 @@ def summary_stats(db: Session, start, end, group_by: str = "negativeLevel") -> d
         select(column, func_count())
         .join(YuqingPost, YuqingPost.id == YuqingAnalysis.post_id)
         .where(
-            YuqingAnalysis.deleted_at.is_(None),
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
-            YuqingPost.collect_time >= start,
-            YuqingPost.collect_time < end,
+            stats.ANALYSIS_ALIVE_CONDITION,
+            *stats.effective_conditions(start, end),
         )
         .group_by(column)
     )
@@ -263,11 +260,8 @@ def summary_stats(db: Session, start, end, group_by: str = "negativeLevel") -> d
         .select_from(YuqingAnalysis)
         .join(YuqingPost, YuqingPost.id == YuqingAnalysis.post_id)
         .where(
-            YuqingAnalysis.deleted_at.is_(None),
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
-            YuqingPost.collect_time >= start,
-            YuqingPost.collect_time < end,
+            stats.ANALYSIS_ALIVE_CONDITION,
+            *stats.effective_conditions(start, end),
         )
     ).scalar()
     return {

@@ -21,7 +21,7 @@ from app.core.timeutil import day_start, now, today
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingCluster, YuqingPost
 from app.models.task import AnalysisTask
-from app.services import config_service, llm
+from app.services import config_service, llm, stats
 from app.services.matcher import segment
 
 logger = get_logger(__name__)
@@ -127,11 +127,8 @@ def run_clustering(task_id: int) -> None:
                 select(YuqingPost, YuqingAnalysis)
                 .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
                 .where(
-                    YuqingPost.deleted_at.is_(None),
-                    YuqingAnalysis.deleted_at.is_(None),
-                    YuqingAnalysis.is_false_positive == 0,
-                    YuqingPost.collect_time >= window_start,
-                    YuqingPost.collect_time < window_end,
+                    stats.ANALYSIS_ALIVE_CONDITION,
+                    *stats.effective_conditions(window_start, window_end),
                 )
                 .order_by(YuqingPost.publish_time)
                 .limit(MAX_DOCUMENTS)
@@ -402,8 +399,7 @@ def cluster_detail(db: Session, cluster_id: int, sample_limit: int = 20) -> dict
         .outerjoin(MonitorSubject, MonitorSubject.id == YuqingPost.subject_id)
         .where(
             YuqingAnalysis.cluster_id == cluster_id,
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
+            *stats.effective_conditions(),
         )
         .order_by(YuqingAnalysis.risk_score.desc())
         .limit(sample_limit)
@@ -412,7 +408,7 @@ def cluster_detail(db: Session, cluster_id: int, sample_limit: int = 20) -> dict
 
     data = _cluster_to_dict(cluster)
     data["samples"] = [
-        post_service._row_to_dict(post, analysis, None, subject_word)
+        post_service.row_to_dict(post, analysis, None, subject_word)
         for post, analysis, subject_word in rows
     ]
     return data

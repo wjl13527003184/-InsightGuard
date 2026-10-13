@@ -22,7 +22,7 @@ from app.models.alert import AlertRecord
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingPost, YuqingSource
 from app.models.task import YuqingStatDaily
-from app.services import cluster_service, post_service, propagation_service
+from app.services import cluster_service, post_service, propagation_service, stats
 
 logger = get_logger(__name__)
 
@@ -37,13 +37,6 @@ def _cache_key(prefix: str, **params: Any) -> str:
 
 def clear_cache() -> None:
     _cache.clear()
-
-
-def _valid_base():
-    return [
-        YuqingPost.deleted_at.is_(None),
-        YuqingAnalysis.is_false_positive == 0,
-    ]
 
 
 def _window(days: int, end: date | None = None) -> tuple[datetime, datetime]:
@@ -100,6 +93,7 @@ def emotion_index(db: Session, start: datetime | None = None, end: datetime | No
     """
     start = start or day_start(today())
     end = end or (start + timedelta(days=1))
+    # totalCount 是 negativeRatio 的分母，按广口径统计（含误报），故不使用 effective_conditions
     total = int(
         db.execute(
             select(func.count())
@@ -113,24 +107,14 @@ def emotion_index(db: Session, start: datetime | None = None, end: datetime | No
             select(func.count())
             .select_from(YuqingPost)
             .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
-            .where(
-                YuqingPost.deleted_at.is_(None),
-                YuqingAnalysis.is_false_positive == 0,
-                YuqingPost.collect_time >= start,
-                YuqingPost.collect_time < end,
-            )
+            .where(*stats.effective_conditions(start, end))
         ).scalar_one()
     )
     avg_risk = db.execute(
         select(func.avg(YuqingAnalysis.risk_score))
         .select_from(YuqingAnalysis)
         .join(YuqingPost, YuqingPost.id == YuqingAnalysis.post_id)
-        .where(
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
-            YuqingPost.collect_time >= start,
-            YuqingPost.collect_time < end,
-        )
+        .where(*stats.effective_conditions(start, end))
     ).scalar()
     high = int(
         db.execute(
@@ -138,11 +122,8 @@ def emotion_index(db: Session, start: datetime | None = None, end: datetime | No
             .select_from(YuqingAnalysis)
             .join(YuqingPost, YuqingPost.id == YuqingAnalysis.post_id)
             .where(
-                YuqingPost.deleted_at.is_(None),
-                YuqingAnalysis.is_false_positive == 0,
+                *stats.effective_conditions(start, end),
                 YuqingAnalysis.risk_score >= NEGATIVE_LEVEL_MIN_CRISIS,
-                YuqingPost.collect_time >= start,
-                YuqingPost.collect_time < end,
             )
         ).scalar_one()
     )
@@ -176,12 +157,7 @@ def trend(
             func.count().label("cnt"),
         )
         .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
-        .where(
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
-            YuqingPost.collect_time >= start,
-            YuqingPost.collect_time < end,
-        )
+        .where(*stats.effective_conditions(start, end))
         .group_by(func.date(YuqingPost.collect_time), YuqingAnalysis.negative_level)
         .order_by(func.date(YuqingPost.collect_time))
     )
@@ -232,11 +208,8 @@ def hot_ranking(db: Session, *, top_n: int = 5, days: int = 3) -> list[dict[str,
         )
         .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
         .where(
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
+            *stats.effective_conditions(start, end),
             YuqingPost.event_id.isnot(None),
-            YuqingPost.collect_time >= start,
-            YuqingPost.collect_time < end,
         )
         .group_by(YuqingPost.event_id)
         .order_by(func.sum(YuqingPost.likes + YuqingPost.comments * 2 + YuqingPost.shares * 3).desc())
@@ -261,15 +234,12 @@ def recent_posts(db: Session, *, limit: int = 8) -> list[dict[str, Any]]:
         select(YuqingPost, YuqingAnalysis, MonitorSubject.word)
         .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
         .outerjoin(MonitorSubject, MonitorSubject.id == YuqingPost.subject_id)
-        .where(
-            YuqingPost.deleted_at.is_(None),
-            YuqingAnalysis.is_false_positive == 0,
-        )
+        .where(*stats.effective_conditions())
         .order_by(YuqingPost.collect_time.desc())
         .limit(limit)
     ).all()
     return [
-        post_service._row_to_dict(post, analysis, None, subject_word)
+        post_service.row_to_dict(post, analysis, None, subject_word)
         for post, analysis, subject_word in rows
     ]
 
@@ -282,12 +252,7 @@ def distribution(
         stmt = (
             select(YuqingPost.platform_code, func.count())
             .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
-            .where(
-                YuqingPost.deleted_at.is_(None),
-                YuqingAnalysis.is_false_positive == 0,
-                YuqingPost.collect_time >= start,
-                YuqingPost.collect_time < end,
-            )
+            .where(*stats.effective_conditions(start, end))
             .group_by(YuqingPost.platform_code)
         )
     else:
@@ -299,12 +264,7 @@ def distribution(
         stmt = (
             select(column, func.count())
             .join(YuqingPost, YuqingPost.id == YuqingAnalysis.post_id)
-            .where(
-                YuqingPost.deleted_at.is_(None),
-                YuqingAnalysis.is_false_positive == 0,
-                YuqingPost.collect_time >= start,
-                YuqingPost.collect_time < end,
-            )
+            .where(*stats.effective_conditions(start, end))
             .group_by(column)
         )
     rows = db.execute(stmt).all()
@@ -322,6 +282,8 @@ def distribution(
 def kpi(db: Session, *, days: int = 7) -> dict[str, Any]:
     """KPI 汇总：总量、均分、处置率、误报率、平均响应时长（FR-034）。"""
     start, end = _window(days)
+    # 注意：total 与 false_positive 刻意使用「宽口径」（仅排除软删除），
+    # 因为误报率 = 误报数 / 入库总数，分母必须包含误报。请勿改为 effective_conditions。
     total = int(
         db.execute(
             select(func.count())
@@ -347,15 +309,12 @@ def kpi(db: Session, *, days: int = 7) -> dict[str, Any]:
             )
         ).scalar_one()
     )
+    # avgRiskScore 必须与看板 emotion_index 的同名字段口径一致：只统计有效数据
     avg_risk = db.execute(
         select(func.avg(YuqingAnalysis.risk_score))
         .select_from(YuqingAnalysis)
         .join(YuqingPost, YuqingPost.id == YuqingAnalysis.post_id)
-        .where(
-            YuqingPost.deleted_at.is_(None),
-            YuqingPost.collect_time >= start,
-            YuqingPost.collect_time < end,
-        )
+        .where(*stats.effective_conditions(start, end))
     ).scalar()
     alert_total = int(
         db.execute(

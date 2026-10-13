@@ -1,6 +1,7 @@
 """舆情监控列表与处置服务（FR-011 ~ FR-014、FR-017、EDGE-026/EDGE-027）。
 
-统一「有效数据」口径：`deleted_at IS NULL AND is_false_positive = 0`（见 R-03 / C-12）。
+统一「有效数据」口径：`deleted_at IS NULL AND is_false_positive = 0`（见 R-03 / C-12），
+实现位于 `app/services/stats.py`，本模块按原路径再导出以保持兼容。
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from app.models.post import (
 )
 from app.models.task import AnalysisTask
 from app.services import alert_service, analysis_service, dispatch_service, event_service
+from app.services.stats import effective_conditions, valid_conditions
 
 logger = get_logger(__name__)
 
@@ -34,13 +36,6 @@ SORT_OPTIONS = {
     "publish_asc": "发布时间从旧到新",
     "id_desc": "入库时间从新到旧",
 }
-
-#: 有效数据过滤：未删除（是否排除误报由参数控制）
-def valid_conditions(include_false_positive: bool = False) -> list:
-    conds: list = [YuqingPost.deleted_at.is_(None)]
-    if not include_false_positive:
-        conds.append(YuqingAnalysis.is_false_positive == 0)
-    return conds
 
 
 def _latest_order_status_subquery():
@@ -152,7 +147,7 @@ def list_posts(
         rows = rows[:page_size]
         has_more = True
 
-    items = [_row_to_dict(*row) for row in rows]
+    items = [row_to_dict(*row) for row in rows]
     total = 0
     next_cursor = None
     if not cursor:
@@ -219,7 +214,7 @@ def _apply_keyset(stmt: Select, keyset_column: tuple, parsed: list[str], sort: s
         return stmt
 
 
-def _row_to_dict(
+def row_to_dict(
     post: YuqingPost,
     analysis: YuqingAnalysis | None,
     dispatch_status: str | None,
@@ -268,7 +263,7 @@ def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
         raise E.not_found("舆情不存在或已被删除")
 
     post, analysis, dispatch_status, subject_word = row
-    data = _row_to_dict(post, analysis, dispatch_status, subject_word)
+    data = row_to_dict(post, analysis, dispatch_status, subject_word)
     data["content"] = post.content
 
     orders = db.execute(
@@ -639,6 +634,6 @@ __all__ = [
     "list_posts", "get_post_detail", "update_status", "batch_action", "soft_delete",
     "restore", "list_recycle", "mark_false_positive", "revoke_false_positive",
     "reanalyze", "batch_reanalyze", "overview_cards", "cluster_options",
-    "build_query", "valid_conditions", "exists",
+    "build_query", "valid_conditions", "effective_conditions", "row_to_dict", "exists",
     "SORT_OPTIONS",
 ]
