@@ -129,7 +129,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -144,9 +144,13 @@ const router = useRouter()
 const appStore = useAppStore()
 const userStore = useUserStore()
 
+/** 顶栏时钟刷新间隔（FR-025：看板与预警中心 30 秒自动刷新口径）。 */
+const SERVER_TIME_REFRESH_MS = 30_000
+
 const drawerVisible = ref(false)
 const messages = ref<Record<string, any>[]>([])
 const serverTime = ref(formatDateTime(new Date(), 'YYYY-MM-DD HH:mm'))
+let serverTimeTimer: ReturnType<typeof setInterval> | undefined
 
 const activeMenu = computed(() => route.path)
 const isMobile = ref(window.innerWidth < 768)
@@ -221,9 +225,18 @@ onMounted(async () => {
   window.addEventListener('resize', syncViewport)
   appStore.refreshAiStatus().catch(() => undefined)
   appStore.refreshUnread().catch(() => undefined)
-  setInterval(() => {
+  serverTimeTimer = setInterval(() => {
     serverTime.value = formatDateTime(new Date(), 'YYYY-MM-DD HH:mm')
-  }, 30000)
+  }, SERVER_TIME_REFRESH_MS)
+})
+
+// 退出登录 / 路由切换会卸载本布局，必须回收定时器与监听，否则每轮登录都会累积一个心跳
+onBeforeUnmount(() => {
+  if (serverTimeTimer !== undefined) {
+    clearInterval(serverTimeTimer)
+    serverTimeTimer = undefined
+  }
+  window.removeEventListener('resize', syncViewport)
 })
 </script>
 
