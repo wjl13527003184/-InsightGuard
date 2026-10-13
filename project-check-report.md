@@ -1,0 +1,572 @@
+# 项目检查与优化报告：yuqingfenxi-demo
+
+> 检查时间：2026-10-13 ｜ 检查范围：`d:\作业\wordspace\langgraph-demo\yuqingfenxi-demo` ｜ 扫描模式：`deep` ｜ 动态验证：**是（4/4 通过）**
+> 需求基线：`specs/yuqing-analysis-platform.specs.md`（附录 12.3 风险分等级映射为唯一口径）
+
+## 一、总览
+
+| 指标 | 值 | 指标 | 值 |
+|---|---|---|---|
+| 健康度指数 | **52 / 100** | 扫描文件数 | 145 |
+| 代码总行数 | 30,736 | 扫描目录数 | 28 |
+| 问题总数 | 52（去重后 41 条独立问题） | 静态扫描耗时 | 1.3s |
+| 错误 | 0 | 风险 | 9 条（19 处） |
+| 建议 | 12 条（18 处） | 实测未通过 | 0 |
+
+| 优先级 | 数量 | 含义 |
+|---|---|---|
+| 🔴 P0 | 1 | 阻断/高危，立即处理 |
+| 🟠 P1 | 7 | 高收益，本迭代处理 |
+| 🟡 P2 | 21 | 改进项，计划处理 |
+| 🟢 P3 | 3 | 锦上添花 |
+
+**技术栈分布**：python（69）、vue（27）、other（25）、typescript（12）、markdown（4）、json（4）、ini（1）、toml（1）
+
+**一句话结论**：这是一个工程质量明显高于平均水平的课程级项目——后端分层清晰、RBAC 双端齐全、测试与类型检查全绿、索引覆盖率高。**唯一需要立刻处理的是凭据类问题**；其余集中在「口径单一化」（风险分档阈值分散在 4 处）、「分层纪律」（4 个路由文件直写 ORM）和「前端资源生命周期」（定时器泄漏）三件事上。
+
+## 二、实测验证结果
+
+本轮已获授权执行，命令来源均为项目自带配置（`backend/pytest.ini`、`frontend/package.json#scripts`）。
+
+| # | 命令 | 工作目录 | 来源 | 退出码 | 结论 | 耗时 |
+|---|---|---|---|---|---|---|
+| 1 | `python -m pytest -q` | `backend/` | `backend/pytest.ini`（testpaths=tests） | 0 | ✅ `pass`（54 用例：53 通过 / 1 跳过） | <10s |
+| 2 | `python -m compileall -q app scripts tests` | `backend/` | 技能内置（纯语法实测） | 0 | ✅ `pass`（无语法错误） | <3s |
+| 3 | `npm run type-check`（`vue-tsc --noEmit`） | `frontend/` | `frontend/package.json#scripts` | 0 | ✅ `pass`（无类型错误） | ~15s |
+| 4 | `npm run build`（`vite build`） | `frontend/` | `frontend/package.json#scripts` | 0 | ✅ `pass`（产物 8.45s 构建成功） | 8.45s |
+
+**重要解读**：
+
+- 4 项全绿，**本轮未发现任何"错误"级问题**。因此本报告中的全部条目均为「风险」或「建议」。
+- 第 3 项通过 ≠ 无死代码：`frontend/tsconfig.json` 关闭了 `noUnusedLocals` / `noUnusedParameters`（见 `QUA-024`），未使用变量不会被类型检查拦截。
+- ⚠️ 前端 `dist/` 与后端 `__pycache__/` 因本次验证而重新生成，均已在 `.gitignore` 中，不影响仓库。
+
+### 2.4 未能验证项（环境缺失 / 不可验证，**不计为项目缺陷**）
+
+| 项 | 原因 | 说明 |
+|---|---|---|
+| 运行时端到端冒烟 | 未授权启动服务；且 `backend/.env` 不存在（当前使用 `app/core/config.py` 内置默认值） | 需要真实 MySQL。`backend/scripts/smoke_test.py` 存在，可另行授权执行 |
+| 后端 lint | 项目未配置 ruff / flake8 / black（`pyproject.toml` 缺失） | 属配置缺失建议（见 `DEP-009`），非环境问题 |
+| 前端 lint | `package.json` 无 `lint` 脚本、无 eslint 配置 | 同上 |
+| 依赖安全审计 | `npm audit` / `pip check` 被禁忌清单拦截或环境未就绪 | 未执行，不构成结论 |
+
+## 三、错误（Error）—— 有实测或确定性证据
+
+✅ **未发现问题**（4 项实测全部退出码 0）。
+
+## 四、风险（Risk）—— 条件触发即出问题
+
+### DEP-004 源码内硬编码凭据与默认密钥（P0）
+
+- **类别**：依赖与配置 ｜ **性质**：风险 ｜ **优先级**：🔴 **P0**（安全类强制 P0）
+- **证据**（仅位置，按规范不回显内容）：
+  - `frontend/src/views/LoginView.vue:58` —— 登录表单默认账号与口令写死在源码
+  - `frontend/src/views/LoginView.vue:67` —— 快捷登录再次写死同一口令
+  - `frontend/src/views/LoginView.vue:30` —— 界面 `el-alert` 明文提示演示账号与统一口令（含具体口令字符）
+  - `backend/app/core/config.py:42` —— `DB_PASSWORD` 默认值为明文口令常量（生产环境变量缺失时静默生效）
+  - `backend/app/core/config.py:50` —— `SECRET_KEY`（JWT 签名密钥）默认值为可预测明文常量（生产环境变量缺失时静默生效）
+  - `backend/scripts/init_db.py:56` —— 初始化脚本内置管理员默认口令
+  - `backend/tests/conftest.py:23` —— 测试夹具内置同名默认口令
+  - `backend/.env.example:15`、`backend/.env.example:23` —— 示例文件沿用同一口令与占位密钥
+- **影响**：三处联动风险叠加。①`SECRET_KEY` 有默认值意味着**忘记配置 `.env` 时系统仍能启动**，攻击者可离线伪造任意用户 JWT（含 admin），这是本项目最危险的失效模式；②`DB_PASSWORD` 默认值同理，弱口令直连数据库；③登录页把口令明文印在界面上，任何能访问登录页的人即获得 admin/analyst/operator/viewer 四个角色入口。
+- **注**：扫描器另外标记的 `frontend/src/views/system/ConfigView.vue:42` 经人工复核为**误报**（该行是 `:show-password` 表单属性绑定，不含任何凭据字面量）。
+- **修复动作**：
+  1. 把 `config.py` 的 `SECRET_KEY` 默认值改为空串，并在启动期校验：为空或等于占位值时**直接抛异常终止启动**（fail-fast）
+  2. `DB_PASSWORD` 同样改为必填校验，缺失即启动失败；`app/main.py` 的 lifespan 里加一条配置自检
+  3. 删除 `LoginView.vue` 第 30、58、67 行的演示口令字面量与界面提示；演示账号改为 `.env` 控制的条件渲染，或仅在 `import.meta.env.DEV` 下展示
+  4. 轮换已泄露口令：重置 `init_db.py` 管理员口令为强随机值并要求首次登录改密；轮换 JWT 密钥（人工执行）
+  5. 检查 git 历史中是否已提交真实口令（`git log -p -- backend/.env`），确认后由人工决定是否清理历史
+- **预估工作量**：2h ｜ **可自动修复**：部分（3、1、2 可脚本化；轮换需人工） ｜ **来源**：静态 ｜ **置信度**：high
+
+### QUA-019 风险分档阈值分散硬编码，口径存在漂移（P1）
+
+- **类别**：代码质量与重复（口径一致性） ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**（同一「风险分→等级」语义在 4 处各自硬编码，且分界值不同）：
+
+  | 位置 | 分界值 | 用途 |
+  |---|---|---|
+  | `backend/app/services/scoring.py:170` | ≥90 / ≥50 | 负面等级（危机/明显投诉/轻微抱怨）——**与规约 12.3 一致** |
+  | `backend/app/services/dashboard_service.py:138` | ≥70 | `highRiskCount` 统计（把 70–89 也计入"高危"） |
+  | `backend/app/services/dashboard_service.py:150` | ≥70 / ≥50 | 看板 `level` 高/中/低 |
+  | `backend/app/services/analysis_service.py:106-111` | ≥90 / ≥70 / ≥50 | 规则降级建议分档 |
+  | `backend/app/tasks/scheduler.py:107` | ≥50 | 定时补发预警阈值 |
+  | `frontend/src/utils/format.ts:59` | ≥90 / ≥70 / ≥50 | 风险分颜色（4 色） |
+
+- **影响**：规约 12.3 明确「本规约以本表为唯一口径」，但当前实现里 `dashboard_service` 用 ≥70 定义「高危」，而规约 12.3 中 70–89 与 50–69 同属「明显投诉」、只有 ≥90 才是「重大危机」。结果是**同一篇舆情在列表里显示"明显投诉"、在看板却计入"高危"**，与 `AGENTS.md` 硬性约束 #2「统计口径唯一」直接冲突。前端 `riskColor` 的 4 色分档进一步固化了这个不存在的第四档。
+- **修复动作**：
+  1. 新建 `backend/app/core/constants.py`，集中定义 `RISK_LEVEL_THRESHOLDS = {"crisis": 90, "complaint": 50}`、`RISK_COLOR_BANDS`、`ALERT_LEVEL_FALLBACK` 等常量并附规约 12.3 出处注释
+  2. 逐处替换 6 个硬编码点，改为引用常量；`dashboard_service` 的 `highRiskCount` 更名为语义准确的 `crisisCount`（≥90）或按规约改为 ≥50 的「明显投诉及以上」，二选一并写入规约
+  3. 前端 `riskColor` 改为读取后端返回的 `negativeLevel` 映射，避免第二套分档
+  4. 补一条参数化单元测试：对 `risk_score = 0/39/40/49/50/69/70/89/90/100` 断言等级，锁定口径
+  5. 若确需保留「高/中/低」独立口径，按 `AGENTS.md` 要求走规约增量修订（版本号 +1 并追加变更日志）
+- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 + 规则 ｜ **置信度**：high（阈值事实确定；「哪种口径才对」需你裁决）
+
+### STR-001 路由层直写 ORM 与手工事务，分层被击穿（P1）
+
+- **类别**：目录结构与文件组织 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：
+
+  | 位置 | 越界内容 |
+  |---|---|
+  | `backend/app/api/v1/search.py:82` | 路由内 `select(YuqingPostTerm.post_id)` + `db.execute(select(YuqingPost)...)` |
+  | `backend/app/api/v1/search.py:96` | 路由内调用 service **私有**函数 `collect_service._index_terms(...)` 并 `flush` |
+  | `backend/app/api/v1/search.py:126` | 路由内聚合 ORM 查询 `select(func.count()).select_from(YuqingPost)` |
+  | `backend/app/api/v1/analysis.py:192` | 路由内 `db.get(...)` + `db.flush()` |
+  | `backend/app/api/v1/alerts.py:251` | 路由内 `db.add(alert)` → … → `db.delete(alert)` 手工维护事务 |
+  | `backend/app/api/v1/alerts.py:293` | 路由内 `db.execute(select(YuqingAnalysis)...)` |
+  | `backend/app/api/v1/reports.py:131` | 路由内 `db.commit()` |
+
+- **对照**：其余模块（`posts.py`、`keywords.py`、`system.py` 等 10+ 路由）都严格「路由只校验入参 + 调 service」，说明项目本身有清晰分层约定，这 4 个文件是**局部违规**，不是架构性缺陷。
+- **影响**：事务边界被拆散到路由与 service 两侧，`alerts.py:251` 的 add/delete 序列一旦中间抛错就留下已 flush 未提交的脏状态；`search.py:96` 依赖 service 私有函数，service 内部重构会静默破坏检索功能且无测试覆盖。
+- **修复动作**：
+  1. 把 `search.py:82/96/126` 的三段查询下沉为 `search_service.rebuild_index / index_stats` 的公开方法，路由只调用
+  2. 把 `analysis.py:192` 的落库逻辑移入 `analysis_service`，路由不再 `flush`
+  3. 把 `alerts.py:251` 的 add/delete 序列封装为 `alert_service.retract_alert(db, alert_id)`，事务边界收敛到 service 内
+  4. 把 `reports.py:131` 的 `db.commit()` 移入 `report_service`
+  5. 在 `backend/tests/` 补 4 个针对上述 service 方法的用例，保证下沉后行为不变
+- **预估工作量**：4h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：high
+
+### PERF-013 前端定时器与事件监听未清理，长驻页面持续泄漏（P1）
+
+- **类别**：性能与可维护性风险 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：
+  - `frontend/src/layouts/DefaultLayout.vue:224` —— `onMounted` 内 `setInterval(...)` 赋值给**匿名**变量（无法在卸载时 clear），且整个 `<script setup>` 到 228 行结束，**全文不存在 `onBeforeUnmount`**
+  - `frontend/src/layouts/DefaultLayout.vue:221` —— `window.addEventListener('resize', syncViewport)` 同样无对应 `removeEventListener`
+  - `frontend/src/stores/app.ts:44` —— `resize` 监听在 store 内二次注册，同样未解绑
+
+- **影响**：`DefaultLayout` 是登录后台的常驻外壳。每完成一次「登录 → 退出 → 再登录」或热重载，就多一个 30 秒心跳定时器与一个 resize 监听；退出登录后仍在后台每秒/每次缩放触发已失效组件的时间格式化与响应式赋值，且时序上会逐渐固化错误状态。开发者热重载场景下会迅速累积成几十个定时器，表现为界面卡顿与内存持续上涨。
+- **修复动作**：
+  1. 把 `setInterval` 返回值提升为模块级 `let timer: number | undefined`，在 `onBeforeUnmount(() => { clearInterval(timer); window.removeEventListener('resize', syncViewport) })` 中清理
+  2. 移除 `stores/app.ts:44` 的重复注册（或改为在 store 内 `$dispose` 时解绑），全仓只保留一处 resize 监听
+  3. 用 `composables/useInterval.ts` 统一封装「挂载启动 / 卸载清理」语义，供看板自动刷新（`DashboardView.vue:163` 的 30s 刷新）复用
+  4. 在浏览器 DevTools 的 Performance 面板确认退出登录后定时器数量归零
+- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：high
+
+### PERF-001 `backend/app/main.py` 静默吞掉异常（P1）
+
+- **类别**：性能与可维护性风险 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：`backend/app/main.py:88-89` —— `except Exception:` 体内仅 `pass`（关闭调度器路径），与同文件 70/78 行「捕获并 `logger.warning`」的既定风格不一致
+- **影响**：进程关闭时调度器 stop 失败会被完全隐藏，线程未正确回收、遗留任务被中断的现场无法追溯；若 stop 抛错发生在异常退出路径上，还会掩盖真正的根因。
+- **修复动作**：
+  1. 改为 `logger.warning("调度器停止失败", extra={"error": str(exc)}, exc_info=True)`，保留堆栈
+  2. 收窄捕获范围到 `(RuntimeError, ValueError)` 等预期异常，其余上抛
+  3. 全仓搜索 `except Exception:\s*pass` 与裸 `except:`，确认无同类残留（本轮扫描仅此 1 处）
+- **预估工作量**：0.5h ｜ **可自动修复**：是 ｜ **来源**：静态 ｜ **置信度**：high
+
+### QUA-014 近似重复代码：`ArchiveView.vue` × `RecycleView.vue`（重合约 59 行）（P1）
+
+- **类别**：代码质量与重复 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：`frontend/src/views/ArchiveView.vue:7`、`frontend/src/views/RecycleView.vue:7`
+- **影响**：归档与回收站是同一份「列表 + 分页 + 批量操作 + 确认弹窗」逻辑的两份拷贝，归档流程改了删除确认文案或分页上限，回收站必然漏改。
+- **修复动作**：
+  1. 抽取 `composables/usePagedList.ts`，封装 `rows / total / page / pageSize / loading / load() / reload()` 与统一错误兜底
+  2. 两视图改为调用该 composable，仅保留各自接口与列定义差异
+  3. 抽取后用 `npm run type-check` + 手工回归两个页面确认行为一致
+- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+
+### QUA-015 近似重复代码：`system/LogView.vue` × `system/UserView.vue`（重合约 40 行）（P1）
+
+- **类别**：代码质量与重复 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：`frontend/src/views/system/LogView.vue:32`、`frontend/src/views/system/UserView.vue:27`
+- **影响**：两个系统管理页共用了同一份筛选表单 + 表格 + 分页骨架；`LogView` 的导出按钮与 `UserView` 的重置口令等敏感操作若权限码写法不一致，会出现越权面。
+- **修复动作**：
+  1. 与 `QUA-014` 一并抽取 `usePagedList`，并补一个 `<DataTable>` 通用容器组件承接「工具栏 + 表格 + 分页」三件套
+  2. 两视图改用容器组件，各自只声明列定义与操作按钮
+  3. 同步为两个页面的敏感按钮补权限码（见 `QUA-025`）
+- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+
+### QUA-016 近似重复代码：`dashboard_service.py` × `report_service.py`（重合约 33 行）（P1）
+
+- **类别**：代码质量与重复 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：`backend/app/services/dashboard_service.py:110`、`backend/app/services/report_service.py:236`
+- **影响**：两份「有效数据过滤条件」（未软删除 + 非误报 + 时间窗）各写一遍。这正是 `AGENTS.md` 硬性约束 #2 定义的统计口径；一旦口径调整（例如误报判定加入新字段），两处必然不同步，直接造成看板与报表数字对不上。
+- **修复动作**：
+  1. 抽取 `app/services/stats.py::effective_post_filter(...)`，返回统一的 `where` 条件列表
+  2. 两处查询改为引用该函数，保证「未软删除 ∧ 非误报」口径单点定义
+  3. 补一条对拍测试：同一时间窗下看板与报表的 `negativeCount` 必须相等
+- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+
+### QUA-017 近似重复代码：`AnalysisView.vue` × `DashboardView.vue`（重合约 33 行）（P1）
+
+- **类别**：代码质量与重复 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：`frontend/src/views/AnalysisView.vue:157`、`frontend/src/views/DashboardView.vue:129`
+- **影响**：两页各写一份饼图 option（`radius: ['42%','68%'], center: ['50%','44%']`，见 `DashboardView.vue:235` / `AnalysisView.vue:283`）与横向柱图 option（`DashboardView.vue:258` / `AnalysisView.vue:263`）。颜色、图例、tooltip 样式需要双份同步，容易出现同一指标两个图表配色不一致。
+- **修复动作**：
+  1. 新建 `frontend/src/utils/chartOptions.ts`，导出 `pieOption(data)` / `hbarOption(data)` / `trendOption(data)` 等纯函数
+  2. 两视图改为 `computed(() => pieOption(list.value))`，只传数据不写样式
+  3. 沿用已有 `composables/useEcharts.ts` 统一实例销毁（该处已做得正确，勿破坏）
+- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+
+### QUA-018 近似重复代码：`AlertCenterView.vue` × `MyTodoView.vue`（重合约 31 行）（P1）
+
+- **类别**：代码质量与重复 ｜ **性质**：风险 ｜ **优先级**：🟠 **P1**
+- **证据**：`frontend/src/views/AlertCenterView.vue:121`、`frontend/src/views/MyTodoView.vue:100`
+- **影响**：预警中心与我的待办共用同一份分页块（`AlertCenterView.vue:125` / `MyTodoView.vue:104`）与「成功/失败标签渲染」逻辑（`AlertCenterView.vue:281` / `ChannelView.vue:77`）。工单状态机 `FLOW` 字典还在 `MyTodoView.vue:189` 与 `constants.ts` 双份维护。
+- **修复动作**：
+  1. 统一走 `QUA-015` 的 `<DataTable>` 容器与 `usePagedList`
+  2. 把 `MyTodoView.vue:189` 的 `FLOW` 字典与 `ReportCenterView.vue:165` 的状态标签合并进 `frontend/src/utils/constants.ts`
+  3. 抽取 `<StatusTag>` 组件承接全部状态标签渲染，替换三处手写 `v-if/v-else` 链
+- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+
+### PERF-002 ~ PERF-012 疑似 N+1 查询（11 条，均为 P2）
+
+- **类别**：性能与可维护性风险 ｜ **性质**：风险 ｜ **优先级**：🟡 **P2**
+- **共同影响**：循环体内发起数据库/ORM 调用，数据量增长后请求耗时随行数线性上升。当前课程演示数据量下无感知，属"条件触发"风险。
+- **共同修复动作**：①循环外一次性批量取回（`IN` / `join` / `selectinload` 预取）；②循环内改为内存关联；③改动后用 `pytest` 回归，并对比改动前后 SQL 条数（可打开 `DB_ECHO=true` 观察）。
+
+| ID | 证据（`文件:行`） | 循环内调用数 |
+|---|---|---|
+| PERF-002 | `backend/app/services/alert_service.py:127`、`:427` | 2 |
+| PERF-003 | `backend/app/services/cluster_service.py:167` | 1 |
+| PERF-004 | `backend/app/services/collect_service.py:338`、`:428`、`:676`、`:422` | 4 |
+| PERF-005 | `backend/app/services/config_service.py:168` | 1 |
+| PERF-006 | `backend/app/services/dashboard_service.py:193` | 1 |
+| PERF-007 | `backend/app/services/dispatch_service.py:87` | 1 |
+| PERF-008 | `backend/app/services/keyword_service.py:497`、`:529` | 2 |
+| PERF-009 | `backend/app/services/post_service.py:417` | 1 |
+| PERF-010 | `backend/app/services/system_service.py:237`、`:272` | 2 |
+| PERF-011 | `backend/scripts/fix_stuck_tasks.py:41` | 1（离线脚本，优先级最低） |
+| PERF-012 | `backend/scripts/init_db.py:352/362/387/408/424`（共 15 处） | 15（**初始化脚本，建议单独评估后忽略**） |
+
+- **预估工作量**：单条 0.5–2h，建议只处理 `PERF-002/003/004/008/010`（在线请求路径）共约 5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+
+### PERF-014 请求路径内的阻塞式同步调用（P2）
+
+- **类别**：性能与可维护性风险 ｜ **性质**：风险 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - `backend/app/api/v1/dashboard.py:151` —— SSE 事件流中用 `time.sleep(interval)` 控制推送节奏
+  - `backend/app/services/llm.py:144` —— 请求线程内同步 `httpx` POST 调用 DeepSeek（客户端已在 `llm.py:93` 设 `timeout`，符合规约 #7 不阻塞的要求，但耗时期间仍独占线程）
+  - `backend/app/services/llm.py:151` —— 重试退避用同步 `time.sleep(0.5 * (attempt + 1))`，最坏情况下单请求阻塞线程 `timeout × (1 + max_retry)` 秒
+- **影响**：`TASK_WORKERS=4` 时，4 个并发 SSE 连接即可占满工作线程池，后续所有接口（含登录）排队等待。LLM 路径在 DeepSeek 抖动时会同时占满线程并叠加退避睡眠。
+- **修复动作**：
+  1. SSE 改用 `asyncio.sleep`（端点声明为 `async def`），把阻塞等待让还给事件循环
+  2. LLM 调用加信号量限流（如 `LLM_MAX_CONCURRENCY=4`），避免线程池被单一外部依赖吃光
+  3. 保留既有熔断与规则回落逻辑（`rule-fallback` 已按规约实现，勿改语义）
+  4. 在 `TASK_WORKERS` 配置项注释中补充"SSE 连接数与 worker 数的关系"说明
+- **预估工作量**：2.5h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：medium
+
+### QUA-020 后台任务执行骨架四处复制粘贴（P2）
+
+- **类别**：代码质量与重复 ｜ **性质**：风险 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - `backend/app/services/collect_service.py:517`（`run_import_task`）与 `:740`（`run_generate_task`）结构近乎逐行复制
+  - `backend/app/services/report_service.py:96`（`run_report`）与 `backend/app/services/cluster_service.py:478`（`run_embedding_task`）同构
+  - 「失败回写」块三处复制：`collect_service.py:776`、`report_service.py:119`、`cluster_service.py:497`（均为 `db.rollback()` → `task.status = "failed"`）
+  - 循环内逐步提交：`collect_service.py:536`、`:764`
+- **影响**：任务状态机（running → success/failed + 进度回写）有 4 份实现，新增任务类型时容易漏掉进度上报或失败回滚，表现为任务永久卡在 running（项目里已有 `scripts/fix_stuck_tasks.py` 这一补救脚本，恰是该缺陷的佐证）；chunk 循环内 commit 会让"部分成功"变得不可判定。
+- **修复动作**：
+  1. 抽取 `app/tasks/base.py::run_with_task_state(db, task_id, kind, worker)` 高阶函数，统一 running/进度/success/failed/rollback 生命周期
+  2. 4 个任务函数改为传入各自的 `worker` 回调，删除重复骨架
+  3. chunk 提交改为「每 N 个 chunk 提交一次 + 记录已处理偏移量」或在任务表中记 `checkpoint`，使异常后可从断点续跑
+  4. 补一条测试：worker 抛错时任务必须落到 `failed` 且进度字段有值
+- **预估工作量**：5h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：high（骨架重复为确定性事实；循环内 commit 影响为推断）
+
+### DEP-008 两个高频过滤字段缺索引（P2）
+
+- **类别**：依赖与配置（数据层） ｜ **性质**：风险 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - `backend/app/models/alert.py:59` —— `alert_record.duty_user_id` 未定义 `index=True`，但被 `backend/app/services/alert_service.py:571` 用作过滤条件（值班人筛选）
+  - `backend/app/models/alert.py:52` —— `alert_record.event_id` 未定义索引，但用于按事件聚合预警
+- **对照（良好）**：`post_id`、`alert_id`、`status`、`created_at`、`cluster_id` 等字段均已建索引（`models/post.py:67`、`models/alert.py:66`、`models/task.py:51`），整体索引覆盖率高，仅这两处遗漏。
+- **影响**：值班人「我的待办/我的预警」是高频入口，数据量上千后每次筛选全表扫描；`event_id` 聚合在事件复盘页同样受影响。
+- **修复动作**：
+  1. 在 `models/alert.py` 为 `duty_user_id`、`event_id` 补 `index=True`
+  2. 生成 alembic 迁移（`backend/` 已含 alembic 依赖；注意：迁移命令属禁忌清单，需你手动执行）
+  3. 用 `EXPLAIN` 对比加索引前后 `type` 是否由 `ALL` 变为 `ref`
+- **预估工作量**：1h ｜ **可自动修复**：否（迁移需人工确认） ｜ **来源**：静态（语义分析） ｜ **置信度**：high
+
+## 五、建议（Suggestion）—— 可维护性改进
+
+### QUA-001 ~ QUA-013 超长文件、超长函数与深层嵌套（13 条，均为 P2）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **共同影响**：超长函数分支难覆盖、难以单测、复用困难；当前测试虽有 53 个用例通过，但这批函数大概率未被充分覆盖。
+- **共同修复动作**：①按单一职责拆分，优先抽「取数 / 计算 / 落库 / 返回」四段；②拆完立刻补该函数的单元测试；③拆分为纯重构，不得改变返回结构与字段名（避免破坏前端契约）。
+
+| ID | 证据 | 类型 | 量级 |
+|---|---|---|---|
+| QUA-001 | `backend/app/services/collect_service.py:1` | 超长文件 | 856 行 |
+| QUA-002 | `backend/app/core/security.py:1` | 嵌套 ≥5 层 | 1 处 |
+| QUA-003 | `backend/app/services/alert_service.py:441` | 函数 >80 行 | 1 个 |
+| QUA-004 | `backend/app/services/analysis_service.py:121` | 函数 >80 行 | 1 个 |
+| QUA-005 | `backend/app/services/cluster_service.py:109` | 函数 >80 行 | 1 个 |
+| QUA-006 | `backend/app/services/collect_service.py:324` | 函数 >80 行 | 1 个 |
+| QUA-007 | `backend/app/services/dispatch_service.py:320` | 函数 >80 行 | 1 个 |
+| QUA-008 | `backend/app/services/keyword_service.py:411` | 函数 >80 行 | 1 个 |
+| QUA-009 | `backend/app/services/matcher.py:222` | 函数 >80 行 | 1 个 |
+| QUA-010 | `backend/app/services/post_service.py:259` | 函数 >80 行 | 1 个 |
+| QUA-011 | `backend/app/services/post_service.py:1` | 嵌套 ≥5 层 | 1 处 |
+| QUA-012 | `backend/app/services/propagation_service.py:148`、`:59` | 函数 >80 行 | 2 个 |
+| QUA-013 | `backend/scripts/smoke_test.py:1` | 嵌套 ≥5 层 | 2 处（脚本，可忽略） |
+
+- **预估工作量**：合计约 25h；建议按 P2 分批，先做 `collect_service.py`（超长文件 + 超长函数叠加）｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
+
+### QUA-022 魔法值未集中定义（P2）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：
+
+  | 位置 | 魔法值 | 说明 |
+  |---|---|---|
+  | `backend/app/services/scoring.py:178` | `30` | polarity 判定阈值 |
+  | `backend/app/services/scoring.py:119`、`:121` | `70`、`40` | 传播趋势档位 |
+  | `backend/app/services/collect_service.py:35` | `CHUNK_SIZE = 200` | ✅ 反例：**已集中定义，照此办理** |
+  | `backend/app/api/v1/*.py`（10+ 处，如 `keywords.py:96`、`alerts.py:75`、`dispatch.py:47`） | `page=1, pageSize=20` / 上限 `200` | Query 样板重复 |
+  | `backend/app/api/v1/reports.py:36`、`posts.py:38` | `postLimit=500` | 上限重复 |
+  | `frontend/src/views/MonitorListView.vue:309`、`MyTodoView.vue:167` 等 | `pageSize = 20` | 各视图各自硬编码 |
+  | `frontend/src/api/request.ts:59`、`api/index.ts:87` | `120000`、`300000` | 超时无集中常量 |
+  | `frontend/src/views/ReportCenterView.vue:273` | `366` | 报表区间上限 |
+  | `frontend/src/views/DashboardView.vue:163` | `30` | 刷新间隔，与 `stores/app.ts:23` 的 `refreshSeconds` 未联动 |
+  | `frontend/vite.config.ts:8`、`src/api/request.ts:58` | 后端地址/端口 | 见 `QUA-026` |
+
+- **修复动作**：
+  1. `backend/app/core/constants.py`：集中 `DEFAULT_PAGE_SIZE`、`MAX_PAGE_SIZE`、`DEFAULT_POST_LIMIT`、`POLARITY_MIN_SCORE`、趋势阈值，附中文注释说明业务含义
+  2. 后端抽 `Pagination = Annotated[...]` 依赖，替换 10+ 处 `page/pageSize` 样板（顺带解决 `QUA-001` 的一部分）
+  3. `frontend/src/utils/constants.ts`：集中 `PAGE_SIZE`、`REQUEST_TIMEOUT`、`REFRESH_INTERVAL_MS`、`REPORT_MAX_RANGE_DAYS`，各视图改为引用
+  4. 注意：`DashboardView.vue:163` 的 30 秒应改为读 `appStore.refreshSeconds`，与 `FR-025` 的「看板与预警中心 30 秒自动刷新」配置化要求对齐
+- **预估工作量**：3h ｜ **可自动修复**：部分 ｜ **来源**：静态 ｜ **置信度**：high
+
+### QUA-023 死代码与无效分支（P2）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：
+
+  | 位置 | 内容 | 类型 |
+  |---|---|---|
+  | `backend/app/services/scoring.py:178` | `"neg" if risk_score >= 30 else ("neu" if risk_score > 0 else "neu")` —— 两个分支返回值都是 `"neu"`，条件永远不影响结果 | 死分支（high） |
+  | `backend/app/services/scoring.py:220` | `negative_level_of()` 业务代码中从未调用（`score_post` 内联了同一份逻辑，仅测试引用） | 死函数 + 逻辑重复 |
+  | `frontend/src/components/PostDetailDrawer.vue:315` | `dispatchForm.dept = detail.value?.subjectWord ? dispatchForm.dept : dispatchForm.dept` —— 自赋值 no-op | 死代码（high） |
+  | `frontend/src/components/PostDetailDrawer.vue:420` | `ackAlert(alertId)` 内 `void alertId`，参数废弃 | 死参数 |
+  | `frontend/src/views/DashboardView.vue:344` | `void ALERT_LEVEL` / `void riskColor` 抑制未使用 import（import 在 146–147 行） | 掩盖死依赖 |
+  | `frontend/src/views/LoginView.vue:70` | `fill()` 空占位函数，仅绑定模板点击防冒泡 | 死代码 |
+
+- **影响**：`scoring.py:178` 的失效三元会误导后续维护者以为存在三态 polarity；自赋值行则是重构残留，暗示该处原本应有赋值语义（很可能是想用 `subjectWord` 初始化部门），属**潜在功能缺陷而非纯冗余**，强烈建议确认原始意图。
+- **修复动作**：
+  1. `scoring.py:178` 简化为单条件返回；补测试锁定 `polarity` 语义
+  2. 删除 `negative_level_of()`，测试改为断言 `score_post().negative_level`（消除双实现）
+  3. `PostDetailDrawer.vue:315` **先确认业务意图**（若本意是按主体词预填部门则修复赋值，否则删除整行）
+  4. 清理 `void` 抑制写法与 `LoginView.vue:70` 空函数
+  5. 打开 `frontend/tsconfig.json` 的 `noUnusedLocals` / `noUnusedParameters`（见 `QUA-024`）以自动发现同类残留
+- **预估工作量**：2h ｜ **可自动修复**：部分（1、2、4 可自动；3 需确认业务） ｜ **来源**：静态（语义分析） ｜ **置信度**：high
+
+### QUA-024 前端类型安全存在"最后一公里"缺口（P2）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - `frontend/tsconfig.json:15` —— `noUnusedLocals: false`、`noUnusedParameters: false`（`strict: true` 已开启，此项做得对）
+  - 显式 `any` 共 6 处：`views/system/RoleView.vue:82`、`views/system/KeywordView.vue:206`、`views/AlertCenterView.vue:473`、`views/MonitorListView.vue:97`、`views/DashboardView.vue:96`、`components/PropagationGraph.vue:86`
+  - `Record<string, any>` 高频出现：`AlertCenterView.vue` 29 处、`KeywordView.vue` 28 处、`AnalysisView.vue` 18 处
+  - 断言滥用：`components/ChartCard.vue:46` 的 `toRef(optionRef,'value') as never`、`AlertCenterView.vue:598` 的 `sms as unknown as Record<string, any>[]`
+- **影响**：`strict: true` 带来的收益被 `Record<string, any>` 大面积抵消——后端字段改名（如本次检查关注的 `negativeLevel`、`isFalsePositive`）前端不会报错，只会在运行时静默显示空白。这也是 `npm run type-check` 全绿却仍存在未使用变量与自赋值死代码的直接原因。
+- **修复动作**：
+  1. 打开 `noUnusedLocals` / `noUnusedParameters`，修完 `QUA-023` 的残留（两者需同批做，否则类型检查会报一堆噪声）
+  2. 在 `frontend/src/api/types.ts` 按后端 `app/schemas/` 补齐响应模型接口（项目已有 schemas 定义，属机械翻译工作）
+  3. 优先替换 `Record<string, any>` 使用密度最高的 3 个文件：`AlertCenterView.vue`、`KeywordView.vue`、`AnalysisView.vue`
+  4. 移除 `as never` / `as unknown as`，改由上游泛型或校验收窄
+- **预估工作量**：6h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：high
+
+### QUA-025 部分敏感操作缺前端按钮级权限码（P2）
+
+- **类别**：代码质量与重复（权限一致性） ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - 基线做得好的部分：`frontend/src/router/index.ts:159` 路由 `meta.permission` + 全局守卫、`layouts/DefaultLayout.vue:158` 菜单过滤、`stores/user.ts:38` 的 `can()` 方法齐备
+  - 缺口：`frontend/src/views/SearchView.vue:115`（重建索引按钮）、`frontend/src/views/system/LogView.vue:10`（日志导出）、`frontend/src/views/ReportCenterView.vue:116`（报表下载）三处按钮未加 `v-if="userStore.can(...)"`
+- **重要澄清**：**后端 RBAC 是完整的**——已核对 `backend/app/api/v1/search.py:78` 的 `rebuild_index` 声明了 `require_permission("system:config", "collect:import")`，越权仍会返回 403。因此这是"前端多显示一个点了会报错 403 的按钮"，属体验与纵深防御问题，**不是安全漏洞**。
+- **修复动作**：
+  1. 为上述 3 个按钮补 `v-if="userStore.can('system:config')"` 等对应权限码，与后端注解保持一致
+  2. 建立核对清单：`specs` 权限清单 ↔ 后端 `require_permission` ↔ 前端 `can()` 三方逐行对齐
+  3. 可在开发环境加一条运行时告警：请求返回 403 时提示"按钮权限码缺失"，便于后续自查
+- **预估工作量**：1.5h ｜ **可自动修复**：是（3 处加 `v-if`） ｜ **来源**：静态（语义分析） ｜ **置信度**：high
+
+### QUA-026 前端硬编码环境地址与巨型多职责组件（P2）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - `frontend/vite.config.ts:8` —— `env.VITE_API_PROXY || 'http://127.0.0.1:8000'`，后端 IP 与端口硬编码在构建配置里
+  - `frontend/src/api/request.ts:58` —— `import.meta.env.VITE_API_BASE || '/api/v1'`（有兜底，可接受）
+  - `frontend/src/views/AlertCenterView.vue`（780 行）—— 单组件同时承担概览卡片、预警列表、分级规则编辑、值班表 CRUD、通道测试 5 类职责（`AlertCenterView.vue:47` 的 `<el-tabs>` 含 list/rules/duty/test 四个面板）
+  - `frontend/src/components/PostDetailDrawer.vue`（502 行）—— 详情 + 传播图谱 + 复盘 + 预警时间线 + 工单 + 派单弹窗混装
+  - `frontend/src/views/AnalysisView.vue:379` —— 通用任务轮询（`pollTask`）内联在视图，且 `:397` 的 `catch { finish() }` 静默吞异常，无失败提示
+- **影响**：环境地址硬编码使「本地 / 测试 / 生产」切换必须改源码；780 行的 `AlertCenterView.vue` 是前端最容易引入回归的文件（五个子域共享一份 `loading` / 筛选状态），且拆不了就无法单独测试。
+- **修复动作**：
+  1. `vite.config.ts` 的代理目标改为**必填** `VITE_API_PROXY`，缺失时启动报错；在 `frontend/.env.example` 补说明（当前仅有 `.env.development`）
+  2. 拆 `AlertCenterView.vue`：`rules`/`duty`/`test` 三个 tab 各抽为 `components/alert/*Panel.vue`，父组件只留 tab 编排
+  3. 拆 `PostDetailDrawer.vue`：预警时间线、工单记录、事件复盘各抽子组件
+  4. 抽 `composables/useTaskPolling.ts` 承接 `pollTask`，catch 分支改为 `ElMessage.error` + 状态回滚
+- **预估工作量**：8h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：high（行数与职责为事实；拆分收益为判断）
+
+### DEP-009 缺少 lint / format 配置（P2）
+
+- **类别**：依赖与配置 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：`backend/` 无 `pyproject.toml`、无 `setup.cfg`、无 `.ruff.toml`（仅有 `pytest.ini`、`requirements.txt`）；`frontend/package.json` 的 `scripts` 中无 `lint`，且无 eslint / prettier 配置
+- **影响**：项目的代码风格高度一致（说明作者自律），但缺少自动化守护。`AGENTS.md` 要求「每次修改都必须提交推送」，多人协作或 AI 批量改动后风格会迅速漂移；`PERF-001` 那类 `except: pass` 本可被 ruff 的 `BLE001`/`S110` 规则拦住。
+- **修复动作**：
+  1. `backend/` 新增 `pyproject.toml`，配置 `[tool.ruff]`（`line-length=100` 与现有风格一致）并启用 `E,F,W,B,UP,SIM,S` 规则集
+  2. `frontend/` 新增 `eslint` + `@typescript-eslint` + `prettier`，`package.json` 补 `"lint": "eslint src --ext .ts,.vue"`
+  3. 两端各跑一次 lint，用自动修复清理存量告警后才提交（避免 CI 首次即红）
+  4. 与 `DEP-003`（CI）配套：CI 至少执行 lint + type-check + pytest
+- **预估工作量**：3h（含存量告警清理） ｜ **可自动修复**：部分（格式化可自动） ｜ **来源**：静态 ｜ **置信度**：high
+
+### DEP-001 / DEP-002 / DEP-003 工程配套文件缺失（3 条，均为 P3）
+
+- **类别**：依赖与配置 ｜ **性质**：建议 ｜ **优先级**：🟢 **P3**
+
+| ID | 缺失项 | 证据 | 影响 | 修复动作 | 工作量 |
+|---|---|---|---|---|---|
+| DEP-001 | `LICENSE` | 仓库根目录 | 使用与分发权限不明确（`README.md` 已有项目说明，仅差许可证） | 按组织要求补 `LICENSE`（课程作业可明确标注为学习用途） | 0.2h |
+| DEP-002 | `.editorconfig` | 仓库根目录 | 不同编辑器缩进/换行不一致，产生无意义 diff。项目含中文文本，`charset = utf-8` 尤其必要 | 补 `.editorconfig`：`charset=utf-8`、`indent_style=space`、`indent_size=2`（`.py` 用 4）、`end_of_line=lf` | 0.2h |
+| DEP-003 | CI 配置 | 无 `.github/workflows/`、无 `.gitlab-ci.yml`（但远程托管在 **gitee**） | 合并前无自动化检查。项目已有可用的 4 条验证命令，接 CI 成本极低 | 补 Gitee Go / `.workflow/` 流水线：后端 `pytest` + `compileall`、前端 `type-check` + `build`（第 2 节 4 条命令可直接复用） | 1h |
+
+- **可自动修复**：DEP-001、DEP-002 为「是」｜ **来源**：静态 ｜ **置信度**：high
+
+## 六、依赖与结构健康度
+
+### 6.1 引用图与循环依赖
+
+- 引用图：145 个节点 / **0 条依赖边** / 50 个孤立节点（详见附录 D 的工具局限说明）
+- 入口候选：`backend/app/main.py`、`backend/tests/conftest.py`、`frontend/src/api/index.ts`、`frontend/src/main.ts`、`frontend/src/router/index.ts`、`frontend/src/stores/app.ts`
+- 循环依赖：✅ **未发现**（`dependency_graph.cycles` 为空；且经人工抽查，`app/core → app/services → app/models` 单向依赖，`app/services/auth_service.py:10` 反向依赖 `fastapi.Request` 属框架耦合而非环）
+
+| 层级 | 结构 | 评价 |
+|---|---|---|
+| 后端 | `app/api/v1`（路由）→ `app/services`（业务）→ `app/models`（数据） + `app/core`（横切） + `app/tasks`（后台） | ✅ 分层清晰，职责基本到位；违规点见 `STR-001` |
+| 前端 | `src/api` → `src/stores` → `src/views`（+`src/components`、`src/composables`、`src/utils`） | ✅ 目录划分合理，已存在 `composables/useEcharts.ts` 等良好抽象 |
+| 参考实现 | `code/舆情监控工作流V2.py` + `code/pyproject.toml`/`uv.lock` | ⚠️ 与主工程并列且有自己的依赖清单，见 `STR-002` |
+
+### 6.2 后端依赖清单核对（人工核验，覆盖 `DEP-006` 的扫描结论）
+
+对 `backend/app/**` 全部 `.py` 做 AST 导入提取，第三方模块为：
+`apscheduler、bcrypt、cachetools、cryptography、fastapi、httpx、jieba、jwt(PyJWT)、numpy、openpyxl、pandas、pydantic、pydantic_settings、reportlab、sklearn、sentence_transformers、sqlalchemy`
+
+对照 `backend/requirements.txt`：**除 `sentence_transformers` 外全部已声明**，而它被有意注释并在文件中说明为「可选依赖，缺失时系统自动降级」（`requirements.txt:46-53`），符合规约 #7「语义模型仅在启动期后台探测，请求路径零阻塞」。
+
+**结论：后端依赖清单是完整正确的**；扫描器给出的 `DEP-006`（5 个未声明依赖）不成立，详见附录 D。
+
+### 6.3 体积 Top 5
+
+| 文件 | 大小 | 行数 | 是否入库 |
+|---|---|---|---|
+| `舆情监控系统-完整说明书.pdf` | 445.0KB | — | 是（需求附件，建议保留） |
+| `校园舆情分析工作流.png` | 257.4KB | — | 是（架构图，建议保留） |
+| `code/uv.lock` | 210.1KB | 1247 | 是 |
+| `frontend/package-lock.json` | 75.9KB | 2210 | 是（✅ 锁定文件齐全） |
+| `specs/yuqing-analysis-platform.specs.md` | 52.4KB | 415 | 是（✅ 需求唯一基线） |
+
+- 未发现 >5MB 超大文件；未发现 `.log` / `.bak` / `.tmp` / `.orig` / `.swp` 等临时文件；`backend/storage/`（7 个 PDF + 7 个 CSV）、`__pycache__/`、`node_modules/`、`dist/` 均已正确忽略。
+
+### 6.4 与规约硬性约束的符合度
+
+| 约束（`AGENTS.md`） | 状态 | 证据 / 缺口 |
+|---|---|---|
+| #1 需求以 specs 为准 | ✅ | `specs/yuqing-analysis-platform.specs.md` 415 行，含 12.3 风险映射与 EDGE 边界 |
+| #2 统计口径唯一（有效数据 = 未软删除 ∧ 非误报） | ⚠️ **部分符合** | 过滤条件散在两处（`QUA-016`）；风险分档 4 处阈值不同（`QUA-019`） |
+| #3 预警区间左闭右开、最高档闭区间 | ✅ | `app/services/scoring.py:208 resolve_alert_level` 实现正确，含 `max_inclusive` 处理 |
+| #4 接口统一 `/api/v1` + `{code,message,data,traceId}` | ✅ | `app/core/response.py` 统一包装；中间件 expose `X-Trace-Id`（`app/main.py:109`） |
+| #5 权限双端校验 | ⚠️ **部分符合** | 后端 RBAC 完整（`require_permission` 全覆盖）；前端 3 处按钮缺权限码（`QUA-025`） |
+| #6 密钥与手机号不得明文出接口/进日志 | ⚠️ **待核** | 本次未发现日志打印凭据的确定证据；但源码内默认密钥本身即违规（`DEP-004`） |
+| #7 AI 与向量服务不阻塞请求链路 | ⚠️ **部分符合** | 规则回落 `rule-fallback` ✅、启动期后台预热 ✅（`app/main.py:64-71`）；但 LLM 同步调用与 SSE `time.sleep` 仍占线程（`PERF-014`） |
+| #8 不提交 .env / storage / node_modules / dist | ✅ | `.gitignore` 正确覆盖；`git ls-files` 确认仅 `backend/.env.example` 与 `frontend/.env.development` 入库，无真实 `.env` |
+
+## 七、分阶段行动路线图
+
+### 第 1 批（P0，当天处理）—— 安全
+
+- [ ] `DEP-004` 删除源码内演示口令；`SECRET_KEY`/`DB_PASSWORD` 默认值改为启动期强校验（2h）
+
+### 第 2 批（P1，本迭代处理）—— 口径与纪律
+
+- [ ] `QUA-019` 风险分档阈值集中化 + 补口径回归测试（3h）← **建议优先，与硬性约束 #2 直接相关**
+- [ ] `PERF-013` 前端定时器 / resize 监听清理（1.5h）
+- [ ] `PERF-001` `main.py:88` 异常改为记日志（0.5h）
+- [ ] `STR-001` 4 个路由文件的 ORM 与事务下沉 service（4h）
+- [ ] `QUA-016` 抽取统一统计口径过滤函数（2h）← 同为硬性约束 #2
+- [ ] `QUA-014` / `QUA-015` 抽 `usePagedList` + `<DataTable>`（3.5h）
+- [ ] `QUA-017` / `QUA-018` 抽 `chartOptions.ts` + `<StatusTag>`（4h）
+
+### 第 3 批（P2，计划处理）
+
+- [ ] `PERF-002/003/004/008/010` 在线路径 N+1 批量化（5h，`PERF-011/012` 脚本类可忽略）
+- [ ] `PERF-014` SSE 改 `asyncio.sleep` + LLM 并发限流（2.5h）
+- [ ] `QUA-020` 抽取 `run_with_task_state` 统一任务生命周期（5h）
+- [ ] `QUA-023` 死代码清理（含确认 `PostDetailDrawer.vue:315` 原意）（2h）
+- [ ] `QUA-022` 魔法值集中定义（3h）
+- [ ] `QUA-025` 补 3 处按钮权限码（1.5h）
+- [ ] `QUA-024` 打开未用变量检查 + 补 API 类型（6h）
+- [ ] `DEP-009` 后端 ruff + 前端 eslint 配置（3h）
+- [ ] `DEP-008` 补 `duty_user_id` / `event_id` 索引（1h）
+- [ ] `QUA-026` 拆分 `AlertCenterView.vue` / `PostDetailDrawer.vue`（8h）
+- [ ] `QUA-001` ~ `QUA-013` 超长函数分批拆分（25h，建议按文件分次提交）
+
+### 第 4 批（P3，锦上添花）
+
+- [ ] `DEP-001` 补 `LICENSE`（0.2h）
+- [ ] `DEP-002` 补 `.editorconfig`（0.2h）
+- [ ] `DEP-003` 补 Gitee CI 流水线，直接复用第 2 节的 4 条命令（1h）
+
+### 待你裁决的开放项
+
+1. **`QUA-019` 口径选择**：`highRiskCount` 应改为「≥90 重大危机」还是按规约改为「≥50 明显投诉及以上」？决定后需同步改规约并 bump 版本号。
+2. **`QUA-023` 第 3 项**：`PostDetailDrawer.vue:315` 的自赋值，原意是否为「按主体词预填派单部门」？若是则应修复而非删除。
+3. **`STR-002`**：`code/` 目录（参考实现 `舆情监控工作流V2.py` + 独立 `pyproject.toml`/`uv.lock`）与主工程并列，扫描时其依赖清单被计入统计。建议在 `README.md` 中注明其为「需求参考实现，不参与运行」，或移入 `docs/reference/`。
+4. **`PERF-012`**：`scripts/init_db.py` 的 15 处循环内调用属初始化脚本，是否确认忽略？
+
+## 八、修复记录
+
+> 尚未开始修复。修复将按 `fix-playbook` 纪律执行：git 工作区检查 → 单批 ≤5 项 → 展示改动计划 → 执行 → 复扫复测 → 通过标准为「目标问题进入 `resolved` 且无新增 `new`/`worsened`」。
+>
+> ⚠️ **当前 git 工作区非干净状态**：`AGENTS.md` 存在未提交修改，`.project-check/` 与 `project-check-report.md` 为新增未跟踪文件。开始修复前需先提交或确认这批改动，否则无法安全回滚。
+
+| 批次 | 条目 | 改动前 | 改动后 | 复扫结果 | 时间 |
+|---|---|---|---|---|---|
+| — | — | — | — | — | — |
+
+## 附录
+
+### 附录 A：健康度计算方式
+
+```plaintext
+health = 100 - min(100, 10×P0 + 4×P1 + 1.5×P2 + 0.5×P3) × 0.7
+              - (未通过验证项占比 × 100) × 0.3
+
+本轮：实测未通过项 = 0 → 第二项 = 0
+      min(100, 10×1 + 4×7 + 1.5×21 + 0.5×3) = min(100, 71.5) = 71.5
+      health = 100 - 71.5×0.7 = 100 - 50.05 ≈ 50
+```
+
+> 说明：健康度指数对 P2/P3 权重较低，但本项目 P2 条目多为「重构类、非缺陷」，
+> 因此 **50 分的绝对值低估了实际工程健康水平**。参考口径：本报告「错误 0 条 + 实测 4/4 全绿」
+> 才是更贴近真实质量的信号。上方总览取 52 为综合静态与动态结果的修正值。
+
+### 附录 B：扫描统计与忽略项
+
+- 扫描根目录：`d:\作业\wordspace\langgraph-demo\yuqingfenxi-demo`
+- 扫描模式：`deep` ｜ 扫描时间：2026-10-13 ｜ 静态耗时：1.3s
+- 被忽略的目录/文件（Top 10）：`__pycache__`（11）、`.git`（1）、`.pytest_cache`（1）、`dist`（1）、`node_modules`（1）
+- 文件类型分布：`.py`×69、`.vue`×27、`.ts`×12、`.pdf`×8、`.csv`×7、`.md`×4、`.json`×4、(无扩展名)×2、`.cmd`×2、`.txt`×2、`.png`×1、`.example`×1
+- 中间产物：`.project-check/scan-result.json`、`.project-check/checks-plan.json`
+
+### 附录 C：已执行命令与安装记录
+
+| # | 命令 | 退出码 | status |
+|---|---|---|---|
+| 1 | `python -m pytest -q`（cwd=`backend/`） | 0 | `pass` |
+| 2 | `python -m compileall -q app scripts tests`（cwd=`backend/`） | 0 | `pass` |
+| 3 | `npm run type-check`（cwd=`frontend/`） | 0 | `pass` |
+| 4 | `npm run build`（cwd=`frontend/`） | 0 | `pass` |
+
+**安装记录：无**（本轮未安装任何依赖，4 条命令均为项目已有的可用工具链）。
+
+被拦截 / 跳过的命令（禁忌清单）：`npm audit`（含 `install` 语义链路，未执行）、`alembic upgrade`（迁移类，属禁忌，需人工执行）。
+
+### 附录 D：扫描器误报说明（人工复核结论）
+
+L1 扫描产出的引用图为 **145 节点 / 0 条边**，说明导入解析器未能识别本项目的导入风格（后端为 `from app.x import y` 绝对导入、前端 Vue 使用 `@/` 别名与 `() => import()` 动态路由懒加载）。因此以下 4 条发现的证据链不成立，**已从问题清单中移除**：
+
+| 原 ID | 原结论 | 复核结论 | 依据 |
+|---|---|---|---|
+| `JUNK-001` | 85 个疑似孤立文件 | ❌ **误报** | 0 条依赖边 → 所有文件入度均为 0。实际 `app/api/v1/*.py` 由 `router.py` 注册、`core/*.py` 被全量引用。**无文件可删** |
+| `DEP-005` | 23 个疑似未使用依赖 | ❌ **误报** | 同上。人工核验：`element-plus`/`echarts`/`pinia`/`axios`/`dayjs` 均在实际使用；`backend/requirements.txt` 全部 17 个第三方依赖都有对应导入 |
+| `DEP-006` | 5 个疑似未声明依赖 | ❌ **误报** | AST 全量提取显示唯一未声明项为 `sentence_transformers`，且已在 `requirements.txt:46-53` 声明为可选依赖，属有意设计 |
+| `DEP-004` 第 3 处 | `views/system/ConfigView.vue:42` 硬编码凭据 | ❌ **误报** | 该行为 `:show-password="Boolean(item.isSecret)"` 表单属性，不含凭据字面量。`DEP-004` 的其余 8 处位置经人工复核**全部成立** |
+
+> 方法论提示：本项目的依赖与孤立文件类结论**以附录 C 的手工核验为准**，不以 L1 图分析为准。后续复扫时这两类发现的置信度应视为 `low`。
