@@ -1,0 +1,65 @@
+import dayjs from 'dayjs'
+import relativeTime from 'dayjs/plugin/relativeTime'
+import 'dayjs/locale/zh-cn'
+
+dayjs.extend(relativeTime)
+dayjs.locale('zh-cn')
+
+export function formatDateTime(value?: string | number | Date | null, pattern = 'YYYY-MM-DD HH:mm'): string {
+  if (!value) return '-'
+  const moment = dayjs(value)
+  return moment.isValid() ? moment.format(pattern) : String(value)
+}
+
+export function formatDate(value?: string | number | Date | null): string {
+  return formatDateTime(value, 'YYYY-MM-DD')
+}
+
+export function fromNow(value?: string | number | Date | null): string {
+  if (!value) return '-'
+  const moment = dayjs(value)
+  return moment.isValid() ? moment.fromNow() : String(value)
+}
+
+export function formatNumber(value?: number | null): string {
+  if (value === null || value === undefined) return '-'
+  if (Math.abs(value) >= 10000) return `${(value / 10000).toFixed(1)}万`
+  return String(value)
+}
+
+export function formatFileSize(bytes?: number | null): string {
+  if (!bytes) return '-'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`
+}
+
+export function truncate(text?: string | null, length = 60): string {
+  if (!text) return '-'
+  return text.length > length ? `${text.slice(0, length)}…` : text
+}
+
+/** 简单高亮：把命中词包成 <mark> */
+export function highlight(text: string, terms: string[]): string {
+  if (!text || !terms?.length) return text
+  const escaped = terms
+    .filter(Boolean)
+    .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|')
+  if (!escaped) return text
+  return text.replace(new RegExp(`(${escaped})`, 'g'), '<mark class="yq-mark">$1</mark>')
+}
+
+export function toDateRange(days: number): [string, string] {
+  const end = dayjs().add(1, 'day').startOf('day')
+  const start = end.subtract(days, 'day')
+  return [start.format('YYYY-MM-DD HH:mm:ss'), end.format('YYYY-MM-DD HH:mm:ss')]
+}
+
+export function riskColor(score?: number | null): string {
+  if (score === null || score === undefined) return '#909399'
+  if (score >= 90) return '#C0302B'
+  if (score >= 70) return '#F56C6C'
+  if (score >= 50) return '#E6A23C'
+  return '#67C23A'
+}

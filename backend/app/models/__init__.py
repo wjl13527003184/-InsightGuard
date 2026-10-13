@@ -1,0 +1,63 @@
+"""模型聚合入口：导入后 `Base.metadata` 即为完整表结构。"""
+
+from app.db.base import Base
+from app.models.alert import (
+    AlertRecord,
+    AlertRule,
+    AlertSendLog,
+    DispatchOrder,
+    DispatchTimeline,
+    DutyRoster,
+)
+from app.models.keyword import (
+    MonitorKeywordRule,
+    MonitorNegativeWord,
+    MonitorSubject,
+    MonitorWhitelist,
+)
+from app.models.post import (
+    YuqingAnalysis,
+    YuqingCluster,
+    YuqingEvent,
+    YuqingFalsePositivePool,
+    YuqingPost,
+    YuqingPostTerm,
+    YuqingPropagationEdge,
+    YuqingPropagationNode,
+    YuqingSource,
+)
+from app.models.system import (
+    SysConfig,
+    SysDict,
+    SysDictItem,
+    SysMessage,
+    SysOperationLog,
+    SysPermission,
+    SysRole,
+    SysUser,
+    sys_role_permission,
+    sys_user_role,
+)
+from app.models.task import (
+    AnalysisTask,
+    CollectAdapter,
+    CollectTask,
+    ReportTask,
+    YuqingStatDaily,
+)
+
+__all__ = [
+    "Base",
+    # system
+    "SysUser", "SysRole", "SysPermission", "SysOperationLog", "SysConfig",
+    "SysDict", "SysDictItem", "SysMessage", "sys_user_role", "sys_role_permission",
+    # keyword
+    "MonitorSubject", "MonitorNegativeWord", "MonitorKeywordRule", "MonitorWhitelist",
+    # post
+    "YuqingSource", "YuqingPost", "YuqingPostTerm", "YuqingAnalysis", "YuqingEvent",
+    "YuqingCluster", "YuqingPropagationNode", "YuqingPropagationEdge", "YuqingFalsePositivePool",
+    # alert
+    "AlertRule", "AlertRecord", "AlertSendLog", "DutyRoster", "DispatchOrder", "DispatchTimeline",
+    # task
+    "CollectTask", "ReportTask", "AnalysisTask", "YuqingStatDaily", "CollectAdapter",
+]

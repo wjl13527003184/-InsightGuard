@@ -1,0 +1,414 @@
+# yuqing-analysis-platform 规约（Spec）
+
+- **版本**：v1.1
+- **状态**：已生效
+- **最后更新**：2026-10-13
+- **来源**：原始需求「参考舆情监控系统-完整说明书，开发一个功能完善的舆情分析后台系统，数据库 127.0.0.1/root/123456/yuqingfenxi，包含采集接入、实时监控预警、情感分析、热点聚类、传播路径与影响力、趋势可视化、关键词与语义搜索、多维统计报表、用户权限与角色管理、操作日志与审计、系统配置与阈值、数据导出与报告生成；界面含数据看板、监控列表、分析详情、预警中心、报表中心、系统管理；响应式多终端；表结构预留扩展字段。」
+- **过程产物**：结构化提示词见 `specs/_structured-prompt-draft.md`；三轮评审建议 R-01～R-27 已全部采纳。
+
+## 1. 概述
+
+本系统是一套本地可运行的舆情分析后台平台，面向校园/单位负面舆情值守场景。系统以「只让负面词入库」为核心策略（主体词与负面修饰词组合命中才触发入库），提供从采集接入、情感倾向分析、热点聚类、传播影响力分析，到分级预警、派单处置、归档复盘、报表导出的完整闭环，并配套用户角色权限、操作日志审计与系统阈值配置能力。技术上采用 FastAPI + MySQL 8 后端与 Vue3 + Element Plus 前端分离架构，规则打分为主、DeepSeek 大模型增强为辅并可自动降级，保证离线环境下核心链路可用。
+
+## 2. 目标与非目标
+
+**目标**
+
+1. 管理员登录后可在 5 分钟内完成「看态势 → 定位事件 → 派单处置 → 导出报告」闭环。
+2. 入库数据信噪比高：仅「主体词 + 负面词」命中的记录入库，误命中可控可调。
+3. AI 能力隐形融入各环节（情感打分、负面摘要、聚类命名、传播图谱、快捷问答、误报反馈），且 LLM 不可用时核心链路不阻塞。
+4. 全量操作可审计、全量配置可追溯、全量统计口径统一。
+5. 响应式适配 PC / 平板 / 手机，PC 为主，移动端可查看预警与列表。
+
+**非目标（本期不做）**
+
+1. 不做真实全网爬虫与反爬突破，不接入微博/小红书官方付费 API（仅预留采集适配器接口与调度占位）。
+2. 不实现真实电话外呼与短信网关对接（短信/电话为配置项 + 本地 mock 发送 + 发送日志落库）。
+3. 不做多租户、跨组织隔离、计费与商业化能力。
+4. 不做移动原生 App（仅响应式 Web）。
+5. 不做深度学习模型训练与自研情感模型（规则 + 词典 + 可选 LLM + 本地 embedding）。
+
+## 3. 用户与场景
+
+| 角色 | 场景 | 期望结果 |
+| --- | --- | --- |
+| 超级管理员（super_admin） | 配置关键词/采集源/模型灵敏度/预警阈值/通知渠道，管理用户与角色，查看操作日志 | 系统按配置稳定运行，配置变更与操作全部可追溯 |
+| 舆情分析员（analyst） | 日常查看看板与监控列表，执行情感与聚类分析、语义搜索，生成日报周报 | 快速定位爆发事件并产出可交付报告 |
+| 处置/值班人员（operator） | 接收预警与派单，在「我的待办」处理工单（处理中/已回复/已忽略/误报），完成后归档 | 工单闭环，状态与时间线可查 |
+| 只读访客（viewer） | 仅查看看板、监控列表与报表，不可处置、不可配置、不可导出原始明细 | 无越权入口，读取行为留痕 |
+
+**环境与前提**
+
+- 浏览器：Chrome/Edge 最新版；断点 1440 / 1024 / 768 / 375。
+- 数据库：MySQL 8，`127.0.0.1:3306`，账号 `root`，密码 `123456`，库名 `yuqingfenxi`，字符集 `utf8mb4`。
+- 时区：统一 `Asia/Shanghai`。
+- 数据输入方式：Excel/CSV 批量导入、模拟数据生成器；真实采集仅留接口。
+- LLM：环境变量存在 `DEEPSEEK_API_KEY` 时默认启用 AI 增强，缺失或调用失败时静默降级为规则模式，界面标注「AI 增强未启用」。
+
+## 4. 功能需求
+
+| 编号 | 需求描述 | 优先级 | 来源 |
+| --- | --- | --- | --- |
+| FR-001 | 用户可以使用账号密码登录，系统签发 JWT，并在每次请求校验账号 `status` 与 token 有效性 | Must | 原始需求 M1 |
+| FR-002 | 系统按角色控制菜单与接口访问（接口级 RBAC 鉴权），并支持一人多角色 | Must | 原始需求 M1 / 评审建议 R-13 |
+| FR-003 | 用户可以上传 Excel/CSV 导入舆情数据，系统自动探测编码（UTF-8/GBK），校验必填列并返回逐行错误明细（行号 + 列名 + 原因） | Must | 原始需求 M2 / R-21 |
+| FR-004 | 系统对导入文件设置大小与行数上限，超过阈值时返回可读提示并自动转为异步任务，用户可查询进度、成功/失败/剩余条数 | Must | 原始需求 M2 / R-10 |
+| FR-005 | 用户可以一键生成模拟舆情数据（可指定条数、时间跨度、平台分布、正负比例），用于演示与测试 | Must | 原始需求 M2 |
+| FR-006 | 系统预留可插拔采集适配器接口（`fetch() -> list[PostDTO]`）与定时调度占位，本期不实现真实抓取 | Must | 原始需求 M2 / R-20 |
+| FR-007 | 用户可以新增/编辑/删除主体词与负面触发词，启用/禁用关键词，并查看每个关键词的命中数量统计 | Must | 原始需求 M3 |
+| FR-008 | 系统仅在「主体词 + 负面词」出现在同句或 30 字窗口内时触发入库；匹配采用 jieba 按词匹配而非子串匹配，并对「不/没/无/别/未」等否定前缀做 3 字内抑制，同时支持白名单 | Must | 原始需求 M3「只让负面词入库」/ R-16 / R-09 |
+| FR-009 | 系统可以基于已入库语料自动推荐关联负面词（LLM 可用时用 LLM，不可用时退化为共现词频统计） | Should | 说明书 2.2.2 / R-27 |
+| FR-010 | 用户可以配置情感分析灵敏度（高/中/低），其作用点为「疑似负面」判定阈值，不改写 FR-008 的入库触发规则 | Must | 说明书 2.4.1 / R-09 |
+| FR-011 | 用户可以按时间范围、来源平台、负面等级、情绪强度、处置状态、风险分区间筛选舆情列表，并支持排序与游标分页 | Must | 原始需求 M4 / R-19 |
+| FR-012 | 用户可以对单条或批量舆情执行派单、标记误报、忽略、导出；批量接口返回逐条成功/失败结果与原因 | Must | 原始需求 M4 / R-22 |
+| FR-013 | 用户可以将舆情软删除并移入回收站，支持在回收站内恢复；软删除数据不参与任何统计与预警 | Must | 评审建议 R-15 / R-03 |
+| FR-014 | 用户可以撤销误报标记，撤销后该条重新计入统计并恢复其处置状态 | Must | 评审建议 R-03 / R-15 |
+| FR-015 | 系统对入库舆情输出情感极性（正/中/负）、情绪强度（愤怒/不满/失望/中性）、负面等级（轻微抱怨/明显投诉/重大危机）、风险分（0-100，clamp）与负面核心句摘要 | Must | 原始需求 M5 |
+| FR-016 | 系统在 LLM 超时、限流、无 Key 或返回结构非法时自动降级为规则打分，并在分析结果中标注 `model_version`（如 `rule-fallback`） | Must | 评审建议 R-07 |
+| FR-017 | 用户可以将舆情标记为误报，误报数据进入反馈池、不计入统计，其已产生的预警记录被标记为「已撤回」 | Must | 说明书 2.3.2/2.4.4 / R-03 |
+| FR-018 | 系统可以按时间窗执行热点话题聚类，生成话题簇（名称、关键词、热度值、样本数、趋势方向） | Must | 原始需求 M6 |
+| FR-019 | 聚类以异步任务执行并返回 `task_id`，用户可轮询任务进度与结果，任务失败可重试 | Must | 原始需求 M6 / R-06 |
+| FR-020 | 用户可以在分析详情页查看传播节点图谱、关键传播者（KOL）、平台分布与扩散趋势判定 | Must | 原始需求 M7 |
+| FR-021 | 系统按固定算法生成传播图数据：平台与账号为节点，同作者跨平台提及为边；影响力分 = 0.5×likes + 0.3×comments + 0.2×shares 归一化；影响力分 ≥ P90 标记为 KOL | Must | 评审建议 R-18 |
+| FR-022 | 分析详情页展示 AI 处置建议（LLM 不可用时输出基于等级与传播趋势的规则化建议模板） | Must | 说明书 2.3.3 / R-12 |
+| FR-023 | 数据看板展示负面舆情趋势折线（近 7/30 天）、负面情绪指数仪表盘（含环比）、实时热度 Top5、概览卡片（今日新增/待处理/已处理/已忽略）、平台与等级分布图 | Must | 原始需求 M8 / R-27 |
+| FR-024 | 数据看板展示最近负面舆情 Top5~10（标题、来源、时间、负面等级标签），点击可跳转详情页 | Must | 说明书 2.1.2 / R-27 |
+| FR-025 | 看板与预警中心可按 30 秒间隔自动刷新（可选 SSE），口径为「数据入库后 5 分钟内可见」 | Must | 说明书 3 实时性 / R-20 |
+| FR-026 | 用户可以按关键词检索舆情标题、正文、作者、平台，检索走 ngram 全文索引或自建倒排表 | Must | 原始需求 M9 / R-05 |
+| FR-027 | 用户可以执行语义相似检索（本地 `bge-small-zh` 生成 512 维向量存 `VARBINARY`，≤5 万条用 numpy 暴力余弦），返回相似度排序结果与相似度分值 | Must | 原始需求 M9 / R-04 |
+| FR-028 | 系统按左闭右开区间分级触发预警：`[50,70)` 站内信 + 邮件、`[70,90)` 短信、`[90,100]` 电话 + 短信 + 邮件，区间可由管理员配置 | Must | 原始需求 M10 / R-09 |
+| FR-029 | 系统对同一事件在 30 分钟内只报警一次：`silence_key = sha1(主体词 + 归一化标题 + 平台簇)`，通过唯一索引 + `INSERT ... ON DUPLICATE KEY UPDATE` 原子去重；静默期内风险等级升高时允许补发一次 | Must | 原始需求 M10 防轰炸 / R-02 |
+| FR-030 | 系统按值班表轮询确定通知对象，支持跨零点班次与无人值班兜底接收人 | Must | 说明书 2.4.2 / R-02 |
+| FR-031 | 系统记录每次通知的渠道、目标、报文、状态、耗时与是否模拟，用户可查询发送记录并对失败项重试 | Must | 原始需求 M10 / R-08 / R-14 |
+| FR-032 | 用户可以在预警中心确认预警、流转状态（待确认/已确认/已处理/已撤回）并查看关联舆情 | Must | 原始需求 M10 |
+| FR-033 | 用户可以生成日报、周报与自定义区间报表 | Must | 原始需求 M11 |
+| FR-034 | 报表支持按时间、平台、来源、负面等级、情绪强度、处置状态多维统计，含同比/环比 | Must | 原始需求 M11 |
+| FR-035 | 用户可以导出报表为 Excel / CSV / PDF，PDF 使用注册的中文字体（`STSong-Light` 或内嵌 NotoSansSC） | Must | 原始需求 M11 / R-17 |
+| FR-036 | 报表以异步任务生成，用户可查询任务状态、失败原因并重试，成功后下载 | Must | 原始需求 M11 / R-14 |
+| FR-037 | 管理员可以配置情感分析灵敏度与分析模型（「速度优先 / 精度优先」热切换） | Must | 原始需求 M12 / 说明书 2.4.1 |
+| FR-038 | 管理员可以配置短信网关与 SMTP 参数，密钥类字段在接口返回中一律掩码 | Must | 原始需求 M12 / R-26 |
+| FR-039 | 管理员可以配置预警分级阈值、静默期时长与各项系统参数 | Must | 原始需求 M12 |
+| FR-040 | 管理员可以管理用户与角色，角色×功能权限矩阵可配置且前端菜单按权限渲染 | Must | 原始需求 M12 / R-13 |
+| FR-041 | 管理员可以按操作人/模块/动作/时间/结果筛选并导出操作日志；日志记录操作人、模块、动作、对象、变更前后值、IP、UA、耗时，敏感字段脱敏后落库 | Must | 原始需求 M12 / R-26 / R-27 |
+| FR-042 | 管理员可以配置操作日志保留期，过期日志按策略清理 | Should | 评审建议 R-27 |
+| FR-043 | 用户可以将舆情派单给部门与处置人，处置人可在「我的待办」查看看板并流转工单状态，全程记录时间线 | Must | 评审建议 R-01 |
+| FR-044 | 用户可以将处置完成的舆情归档，归档中心只读展示，支持按时间与部门检索 | Must | 评审建议 R-12 |
+| FR-045 | 用户可以查看事件复盘视图（事件时间线、处置耗时、通知渠道与效果评估） | Should | 评审建议 R-12 |
+| FR-046 | 用户可以在看板使用快捷 AI 问答，支持「今日概况 / 本周热点 / 风险预警」模板与自由提问（LLM 不可用时返回规则化统计摘要） | Must | 说明书 2.1.3 / R-03 |
+| FR-047 | 用户可以切换暗色主题与演示大屏模式 | Should | 评审建议 S3 |
+| FR-048 | 系统可以通过站内消息中心向处置人推送预警，支持已读/未读 | Could | 评审建议 C2 |
+| FR-049 | 系统可以将同一事件的跨平台舆情自动归并为同一事件（供静默期与聚类共用事件模型） | Must | 评审建议 R-02 / C1 |
+| FR-050 | 系统对写操作支持幂等键去重，对配置类编辑使用乐观锁 `version`，冲突时返回可读提示 | Must | 评审建议 R-11 |
+| FR-051 | 系统在无数据、无关键词、聚类样本不足、图谱无节点等场景返回结构化空态而非报错或空白页 | Must | 评审建议 R-23 |
+
+## 5. 数据模型
+
+数据库：MySQL 8 / `yuqingfenxi` / `utf8mb4` / `InnoDB`。所有业务表统一包含 `created_at`、`updated_at`、`deleted_at`（软删除，NULL 表示有效）；业务主表另含 `ext_json JSON`（预留扩展）与 `version INT`（乐观锁）。
+
+### 5.1 用户与权限
+
+| 实体 | 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `sys_user` | id / username / password_hash / nickname / email / phone / dept / status / last_login_at / login_fail_count / locked_until | BIGINT / VARCHAR(64) / VARCHAR(128) / VARCHAR(64) / VARCHAR(128) / VARCHAR(32) / VARCHAR(64) / TINYINT / DATETIME / INT / DATETIME | username 唯一 | status：1 启用 0 禁用 |
+| `sys_role` | id / code / name / description / is_builtin | BIGINT / VARCHAR(64) / VARCHAR(64) / VARCHAR(255) / TINYINT | code 唯一 | 内置四角色 |
+| `sys_permission` | id / code / name / type / parent_id / route_path / menu_key / sort | BIGINT / VARCHAR(128) / VARCHAR(64) / VARCHAR(16) / BIGINT / VARCHAR(255) / VARCHAR(64) / INT | code 唯一 | type：menu/button/api |
+| `sys_user_role` | user_id / role_id | BIGINT | 联合唯一 | 支持一人多角色 |
+| `sys_role_permission` | role_id / permission_id | BIGINT | 联合唯一 | 角色×权限矩阵 |
+| `sys_operation_log` | id / operator_id / operator_name / module / action / target_type / target_id / before_json / after_json / params_masked / ip / ua / result / error_msg / cost_ms / created_at | BIGINT / … / JSON / JSON / TEXT / VARCHAR(64) / VARCHAR(512) / TINYINT / VARCHAR(512) / INT / DATETIME | 索引 `(module, created_at)`、`(operator_id, created_at)` | 参数脱敏后落库，无 `deleted_at` |
+| `sys_config` | id / config_key / config_value / value_type / group_name / is_secret / description | BIGINT / VARCHAR(128) / TEXT / VARCHAR(16) / VARCHAR(64) / TINYINT / VARCHAR(255) | config_key 唯一 | `is_secret=1` 的返回掩码 |
+| `sys_dict` / `sys_dict_item` | 字典类型 / 项 | — | — | 处置状态、平台、等级等枚举 |
+| `sys_message` | id / user_id / title / content / biz_type / biz_id / is_read / read_at | — | 索引 `(user_id, is_read)` | FR-048 站内消息 |
+
+### 5.2 关键词与规则
+
+| 实体 | 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `monitor_subject` | id / word / alias / category / is_enabled / hit_count / sense_level / last_hit_at | BIGINT / VARCHAR(128) / VARCHAR(255) / VARCHAR(64) / TINYINT / BIGINT / TINYINT / DATETIME | word 唯一 | 主体词；`sense_level` 继承全局灵敏度可覆盖 |
+| `monitor_negative_word` | id / word / weight / category / is_enabled / hit_count / source | BIGINT / VARCHAR(64) / DECIMAL(4,2) / VARCHAR(64) / TINYINT / BIGINT / VARCHAR(16) | word 唯一 | `source`：manual / ai_recommend |
+| `monitor_keyword_rule` | id / subject_id / negative_word_id / match_window / enable_negation / whitelist / min_weight / is_enabled | BIGINT / BIGINT / BIGINT / INT / TINYINT / TEXT / DECIMAL(4,2) / TINYINT | 索引 `(subject_id, negative_word_id)` | `match_window` 默认 30（字） |
+| `monitor_whitelist` | id / phrase / reason | — | — | 否定/白名单短语 |
+
+### 5.3 舆情主体
+
+| 实体 | 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `yuqing_source` | id / name / code / type / weight / is_enabled | BIGINT / VARCHAR(64) / VARCHAR(32) / VARCHAR(32) / DECIMAL(4,2) / TINYINT | code 唯一 | 校园墙/微博/贴吧/小红书/官方/导入 |
+| `yuqing_post` | id / event_id / title / content / author / author_id / platform_code / url / publish_time / collect_time / likes / comments / shares / subject_id / matched_rule_id / matched_words / source_type / collect_task_id / dedup_hash | BIGINT / VARCHAR(64) / VARCHAR(512) / TEXT / VARCHAR(128) / VARCHAR(128) / VARCHAR(32) / VARCHAR(512) / DATETIME / DATETIME / INT / INT / INT / BIGINT / BIGINT / VARCHAR(512) / VARCHAR(16) / BIGINT / CHAR(40) | 索引 `(deleted_at, publish_time)`、`(deleted_at, risk 关联)`、`dedup_hash` 唯一、FULLTEXT `ft_post(title, content) WITH PARSER ngram` | `dedup_hash` 防重复导入；`source_type`：import/generate/adapter |
+| `yuqing_post_term` | id / post_id / term / field / pos | BIGINT / BIGINT / VARCHAR(64) / VARCHAR(16) / INT | 索引 `(term, post_id)` | 自建倒排表（FR-026 备选/命中统计） |
+| `yuqing_analysis` | id / post_id / polarity / polarity_score / emotion_level / negative_level / risk_score / risk_dimension_json / negative_summary / cluster_id / spread_trend / spread_score / event_id / embedding / embedding_model / dispatch_suggestion / model_version / analyzed_at / is_false_positive / false_positive_by / false_positive_at / is_archived | BIGINT / BIGINT / VARCHAR(8) / DECIMAL(5,2) / VARCHAR(16) / VARCHAR(16) / TINYINT / JSON / VARCHAR(512) / BIGINT / VARCHAR(16) / DECIMAL(5,2) / VARCHAR(64) / VARBINARY(4096) / VARCHAR(64) / TEXT / VARCHAR(32) / DATETIME / TINYINT / BIGINT / DATETIME / TINYINT | post_id 唯一、索引 `(risk_score DESC, analyzed_at DESC)`、`(cluster_id)`、`(is_false_positive, negative_level)` | `polarity`：pos/neu/neg；`ext_json` 预留 |
+| `yuqing_event` | id / name / subject_id / platform_count / post_count / first_seen_at / last_seen_at / peak_risk_score / status | BIGINT / VARCHAR(255) / BIGINT / INT / INT / DATETIME / DATETIME / TINYINT / VARCHAR(16) | 索引 `(subject_id, last_seen_at)` | FR-049 事件归并，静默期与聚类共用 |
+| `yuqing_cluster` | id / event_id / name / keywords / heat / sample_count / window_start / window_end / trend / algorithm / run_task_id | BIGINT / VARCHAR(64) / VARCHAR(255) / VARCHAR(512) / DECIMAL(10,2) / INT / DATETIME / DATETIME / VARCHAR(16) / VARCHAR(32) / VARCHAR(64) | 索引 `(window_start, window_end)` | trend：up/flat/down |
+| `yuqing_propagation_node` | id / event_id / post_id / node_type / node_key / node_name / platform_code / influence_score / is_kol / depth | BIGINT / VARCHAR(64) / BIGINT / VARCHAR(16) / VARCHAR(128) / VARCHAR(128) / VARCHAR(32) / DECIMAL(8,2) / TINYINT / INT | 索引 `(event_id)`、`(is_kol, influence_score DESC)` | node_type：platform/author |
+| `yuqing_propagation_edge` | id / event_id / source_node_id / target_node_id / volume / edge_time | BIGINT / VARCHAR(64) / BIGINT / BIGINT / INT / DATETIME | 索引 `(event_id)` | 传播边 |
+| `yuqing_false_positive_pool` | id / post_id / analysis_id / marked_by / marked_at / revoked_at / reason / feedback_used | — | 索引 `(feedback_used)` | FR-017 反馈池 |
+
+### 5.4 预警、派单与归档
+
+| 实体 | 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `alert_rule` | id / level / min_score / max_score / max_inclusive / channels / silence_minutes / is_enabled / upgrade_notify | BIGINT / VARCHAR(16) / TINYINT / TINYINT / TINYINT / VARCHAR(64) / INT / TINYINT / TINYINT | 索引 `(min_score, max_score)` | 区间左闭右开，最高档 `max_inclusive=1` |
+| `alert_record` | id / post_id / event_id / silence_key / level / risk_score / channels / status / silent_until / duty_user_id / ack_by / ack_at / handled_at / revoke_reason | BIGINT / BIGINT / VARCHAR(64) / CHAR(40) / VARCHAR(16) / TINYINT / VARCHAR(64) / VARCHAR(16) / DATETIME / BIGINT / BIGINT / DATETIME / DATETIME / VARCHAR(255) | 唯一索引 `uk_silence (silence_key, level, silent_until)`、索引 `(status, created_at)` | status：pending/acking/acked/handled/revoked |
+| `alert_send_log` | id / alert_id / channel / target / payload / status / error_msg / is_simulated / retry_count / cost_ms / created_at | BIGINT / BIGINT / VARCHAR(16) / VARCHAR(128) / TEXT / VARCHAR(16) / VARCHAR(512) / TINYINT / INT / INT / DATETIME | 索引 `(alert_id)`、`(status, created_at)` | FR-031 通道发送记录 |
+| `duty_roster` | id / duty_date / weekday / start_time / end_time / user_id / phone / is_holiday / is_backup | BIGINT / DATE / TINYINT / TIME / TIME / BIGINT / VARCHAR(32) / TINYINT / TINYINT | 索引 `(duty_date, start_time)` | 跨零点班次支持 |
+| `dispatch_order` | id / post_id / event_id / dept / assignee_id / assigner_id / status / priority / remark / dispatch_suggestion / accepted_at / replied_at / closed_at / archived_at | BIGINT / BIGINT / VARCHAR(64) / VARCHAR(64) / BIGINT / BIGINT / VARCHAR(16) / VARCHAR(16) / VARCHAR(512) / TEXT / DATETIME / DATETIME / DATETIME / DATETIME | 索引 `(assignee_id, status)`、`(dept, status)` | status：pending/accepted/processing/replied/ignored/closed/archived/false_positive |
+| `dispatch_timeline` | id / order_id / action / from_status / to_status / operator_id / remark / created_at | BIGINT / BIGINT / VARCHAR(32) / VARCHAR(16) / VARCHAR(16) / BIGINT / VARCHAR(512) / DATETIME | 索引 `(order_id, created_at)` | FR-043 时间线，复盘依据 |
+
+### 5.5 任务、报表与统计
+
+| 实体 | 字段 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `collect_task` | id / type / file_name / file_path / total / success / failed / processed / status / error_detail / idempotent_key / started_at / finished_at | BIGINT / VARCHAR(16) / VARCHAR(255) / VARCHAR(512) / INT / INT / INT / INT / VARCHAR(16) / JSON / VARCHAR(64) / DATETIME / DATETIME | `idempotent_key` 唯一、索引 `(status, created_at)` | type：import/generate/adapter；status：queued/running/success/failed/partial |
+| `report_task` | id / type / range_start / range_end / dimensions / dim_filter / file_format / file_path / file_size / status / error_msg / created_by / finished_at | BIGINT / VARCHAR(16) / DATETIME / DATETIME / VARCHAR(255) / JSON / VARCHAR(16) / VARCHAR(512) / BIGINT / VARCHAR(16) / VARCHAR(512) / BIGINT / DATETIME | 索引 `(status, created_at)`、`(created_by, created_at)` | FR-036 报表异步任务 |
+| `analysis_task` | id / type / params_json / status / progress / result_ref / error_msg / started_at / finished_at | BIGINT / VARCHAR(16) / JSON / VARCHAR(16) / TINYINT / VARCHAR(255) / VARCHAR(512) / DATETIME / DATETIME | 索引 `(type, status)` | clustering / embedding / kpi |
+| `yuqing_stat_daily` | id / stat_date / platform_code / subject_id / negative_level / emotion_level / new_count / pending_count / handled_count / ignored_count / false_positive_count / avg_risk_score / event_count | BIGINT / DATE / VARCHAR(32) / BIGINT / VARCHAR(16) / VARCHAR(16) / INT / INT / INT / INT / INT / DECIMAL(5,2) / INT | 唯一索引 `uk_stat (stat_date, platform_code, subject_id, negative_level, emotion_level)` | FR-023/FR-034 预聚合表，APScheduler 每 5 分钟物化 |
+| `collect_adapter` | id / name / code / adapter_class / params_json / cron_expr / is_enabled / last_run_at / last_status | BIGINT / VARCHAR(64) / VARCHAR(32) / VARCHAR(128) / JSON / VARCHAR(64) / TINYINT / DATETIME / VARCHAR(16) | code 唯一 | FR-006 采集适配器占位 |
+
+## 6. 接口契约
+
+统一前缀 `/api/v1`；统一响应体 `{code, message, data, traceId}`；统一分页 `{page, pageSize, total, items}` 或游标 `{cursor, hasMore, items}`；写接口支持 `Idempotency-Key` 请求头，配置类更新需传 `version`。
+
+| 接口 | 输入 | 输出 | 异常 |
+| --- | --- | --- | --- |
+| `POST /auth/login` | username, password | accessToken, refreshToken, user, roles, permissions | 401 账号或密码错误；403 账号禁用；423 账号锁定；429 登录过于频繁 |
+| `POST /auth/refresh` | refreshToken | 新 accessToken | 401 refresh 过期/失效 |
+| `GET /auth/me` | — | 用户信息 + 菜单树 + 权限码列表 | 401 未登录/账号已禁用 |
+| `GET/POST/PUT/DELETE /keywords/subjects` | word, alias, category, senseLevel, isEnabled, version | 主体词对象 | 409 word 重复；409 乐观锁冲突；409 已被规则引用不可删 |
+| `GET/POST/PUT/DELETE /keywords/negative-words` | word, weight, category, isEnabled | 负面词对象 | 409 word 重复；409 乐观锁冲突 |
+| `POST /keywords/recommend` | subjectId, topN | 推荐负面词列表（含来源 manual/ai_recommend） | 200 降级返回词频统计结果 |
+| `GET /keywords/stats` | 时间范围, subjectId | 命中统计（词 × 命中数 × 趋势） | 参数非法 400 |
+| `POST /posts/import` | multipart file, fieldMapping, dryRun | taskId, total, success, failed, errorDetail[]（`dryRun=true` 仅校验不入库） | 413 文件超限；415 格式不支持；400 缺必填列/编码无法识别 |
+| `GET /collect/tasks` / `GET /collect/tasks/{id}` | status, type, 时间 | 任务列表 / 进度（processed/total、成功失败数） | 404 任务不存在 |
+| `GET /collect/tasks/{id}/errors` | format=csv | 行级错误明细文件 | 404 无错误明细 |
+| `POST /posts/generate` | count, daySpan, platformRatio, negativeRatio, subjectId | taskId | 400 参数越界 |
+| `GET /posts` | 时间范围, platform, negativeLevel, emotionLevel, dispatchStatus, riskMin/riskMax, subjectId, keyword, cursor, pageSize, sort | 分页列表（含分析结果摘要） | 400 时间范围非法；400 riskMin>riskMax |
+| `GET /posts/{id}` | — | 完整舆情 + 分析 + 事件 + 派单 + 预警 | 404 不存在或已删除 |
+| `PUT /posts/{id}/status` | status, remark, version | 更新后的舆情 | 409 状态流转非法；409 乐观锁冲突 |
+| `POST /posts/batch` | action(dispatch/ignore/export/delete/restore/revoke-false-positive), ids[], payload | `{successIds[], failedItems[{id, reason}]}` | 400 ids 为空或超过 500 条；403 无权限 |
+| `DELETE /posts/{id}` / `POST /posts/{id}/restore` | — | 操作结果 | 404；409 已删除/未删除 |
+| `PUT /posts/{id}/false-positive` / `DELETE /posts/{id}/false-positive` | reason | 标记/撤销结果 | 409 重复标记；404 无标记 |
+| `GET /dashboard/overview` | 时间范围 | 概览卡片（今日新增/待处理/已处理/已忽略/环比） | 200 空数据返回 0 值 |
+| `GET /dashboard/trend` | days=7\|30, platform, subjectId | 趋势序列（日期 × 数量 × 等级分层） | 400 days 非法 |
+| `GET /dashboard/emotion-index` | date | 情绪指数、负面占比、环比 | 200 无数据返回空态结构 |
+| `GET /dashboard/hot-ranking` | topN=5 | 快速发酵事件 Top N | 200 空数组 |
+| `GET /dashboard/recent-posts` | limit=5~10 | 最近负面舆情列表 | 400 limit 越界 |
+| `GET /analysis/emotion/summary` | 时间范围, groupBy | 情感分布、情绪强度分布、等级分布 | 400 groupBy 非法 |
+| `POST /analysis/cluster/run` | windowStart, windowEnd, algorithm, minSample | 202 + taskId | 409 已有运行中任务；400 minSample 越界 |
+| `GET /analysis/tasks/{id}` | — | 任务状态与进度 | 404 |
+| `GET /clusters` | 时间窗, subjectId, minHeat | 话题簇列表 | 200 空数组 |
+| `GET /clusters/{id}` | — | 簇详情 + 代表样本 | 404 |
+| `GET /posts/{id}/propagation` | depth, minInfluence | 节点 + 边 + KOL 列表 + 平台分布 + 扩散趋势 | 200 无节点返回空态；404 舆情不存在 |
+| `POST /posts/{id}/embedding` | — | 生成结果（embedding_model 标注） | 503 模型不可用 |
+| `GET /search` | q, mode=keyword\|semantic, 过滤条件, topK | 结果列表（关键词模式含高亮；语义模式含相似度分） | 400 q 为空或超长；503 向量模型不可用（语义模式降级提示） |
+| `GET /ai/ask` | question, template | answer, references[], modelVersion | 200 LLM 不可用时返回规则化统计摘要 |
+| `GET /alerts` | level, status, 时间, dutyUserId | 预警分页列表 | 400 参数非法 |
+| `PUT /alerts/{id}/ack` | remark | 更新后的预警 | 409 状态非法；403 非值班人 |
+| `GET /alerts/{id}/notifications` | — | 各渠道发送记录（含 is_simulated） | 404 |
+| `POST /alerts/{id}/notifications/retry` | channel | 重试结果 | 409 静默期内；503 通道不可用 |
+| `GET/PUT /alerts/rules` | level, minScore, maxScore, channels, silenceMinutes | 规则列表 / 更新结果 | 400 区间重叠或非连续；409 乐观锁冲突 |
+| `GET/PUT /alerts/duty` | date, userId, startTime, endTime, isBackup | 值班表 / 更新结果 | 400 时间区间非法 |
+| `POST /dispatch-orders` | postIds[], dept, assigneeId, priority, remark | 创建的工单 + 逐条结果 | 400 处置人为空；403 无权限 |
+| `GET /dispatch-orders` | assigneeId, dept, status, 时间 | 工单分页（处置人「我的待办」入口） | 403 只能查看本人或管辖部门 |
+| `PUT /dispatch-orders/{id}/status` | status, remark, version | 更新后的工单 | 409 状态流转非法；409 乐观锁冲突 |
+| `GET /dispatch-orders/{id}/timeline` | — | 时间线列表 | 404 |
+| `POST /dispatch-orders/{id}/archive` | — | 归档结果 | 409 未回复不可归档 |
+| `GET /archives` | 时间, dept, subjectId | 归档列表（只读） | 403 无权限 |
+| `GET /reviews/{eventId}` | — | 复盘视图（时间线、耗时、渠道效果） | 200 数据不足返回空态 |
+| `POST /reports` | type, rangeStart, rangeEnd, dimensions[], dimFilter, fileFormat | 202 + taskId | 400 区间非法或跨度过大 |
+| `GET /reports` / `GET /reports/{id}` | type, status, createdBy | 任务列表 / 状态与失败原因 | 404 |
+| `GET /reports/{id}/download` | — | 文件流 | 409 未生成完成；410 文件已过期 |
+| `GET /search`（导出）→ `POST /posts/export` | 同 GET /posts 过滤条件, fileFormat | 202 + taskId | 413 结果集超限 |
+| `GET/POST/PUT/DELETE /system/users` | username, nickname, roles[], status, dept, version | 用户对象 | 409 username 重复；409 乐观锁冲突；409 不可删除自身/最后一名超管 |
+| `GET/POST/PUT/DELETE /system/roles` | code, name, permissions[] | 角色对象 | 409 code 重复；409 内置角色不可删 |
+| `GET /system/permissions` | — | 权限码与菜单树 | 403 |
+| `GET/PUT /system/configs` | group, key, value, version | 配置项（`is_secret` 值掩码） | 409 乐观锁冲突；400 值类型非法 |
+| `GET /system/logs` | module, operatorId, action, result, 时间, page | 日志分页 | 403 |
+| `GET /system/logs/export` | 同筛选条件 | 文件流 | 403；413 超限 |
+| `GET /dashboard/stream`（可选 SSE） | — | 事件流（预警/新增计数） | 客户端不支持时前端回退 30s 轮询 |
+
+## 7. 非功能需求
+
+| 编号 | 类别 | 要求 | 验证方式 |
+| --- | --- | --- | --- |
+| NFR-001 | 性能 | 舆情列表接口 P95 < 500ms（数据量 10 万条、含多条件筛选） | 压测脚本 + 慢查询日志 |
+| NFR-002 | 性能 | 看板首屏（全部图表 + 卡片 + 最近列表）2 秒内渲染完成 | 前端性能打点 + Lighthouse |
+| NFR-003 | 性能 | 关键词检索 P95 < 500ms；语义检索 P95 < 1s（5 万条向量内） | 压测脚本 |
+| NFR-004 | 性能 | 导入 10 万行 CSV 走异步任务且服务不阻塞，任务进度可查询 | 集成测试 |
+| NFR-005 | 性能 | 大结果集导出使用流式写出，进程内存峰值 < 500MB | 内存监控 |
+| NFR-006 | 安全 | 密码 bcrypt 加盐存储；JWT 有效期 access 2h / refresh 7d；连续 5 次失败锁定 15 分钟 | 单元测试 + 接口测试 |
+| NFR-007 | 安全 | 接口级 RBAC 鉴权，越权返回 403；前端按权限码渲染菜单与按钮 | 接口测试（AC-006） |
+| NFR-008 | 安全 | 密钥类配置（短信、SMTP）在接口返回与日志中一律掩码；手机号、邮箱、密码等字段统一脱敏 | 代码审查 + 接口测试 |
+| NFR-009 | 安全 | 防 SQL 注入（ORM 参数化）、防 XSS（前端渲染转义 + 后端清洗）、导入文件类型与内容校验 | 渗透用例 |
+| NFR-010 | 兼容性 | Chrome/Edge 最新版正常；1440/1024/768/375 四断点无横向滚动与内容溢出 | 多分辨率截图比对 |
+| NFR-011 | 可用性 | 移动端可完成预警查看与状态确认、列表检索与详情浏览 | 手工验收 |
+| NFR-012 | 可靠性 | LLM 超时（10s）/限流/无 Key/返回非法时降级规则打分，入库链路不受影响 | 断网与 Mock 故障注入测试 |
+| NFR-013 | 可靠性 | 导入/聚类/报表任务失败可重试且不产生半量脏数据（事务或状态标记保证） | 故障注入测试 |
+| NFR-014 | 可靠性 | 数据库不可用或慢查询时接口返回统一错误码而非 500 堆栈 | 接口测试 |
+| NFR-015 | 可维护性 | 分层架构 api → services → repositories → models；统一异常处理与错误码表 | 代码审查 |
+| NFR-016 | 可维护性 | 结构化日志（JSON）贯穿 traceId，请求入参出参可关联 | 日志抽样核对 |
+| NFR-017 | 可维护性 | 核心逻辑（关键词匹配、风险打分、静默期去重、阈值分级）单元测试覆盖率 ≥ 80% | pytest 覆盖率报告 |
+| NFR-018 | 可维护性 | 数据库变更由 Alembic 迁移管理，附带初始化种子数据脚本 | 迁移回滚演练 |
+| NFR-019 | 时区一致性 | 全系统统一 `Asia/Shanghai`；统计区间左闭右开 | 边界用例 |
+| NFR-020 | 吞吐 | 单机支持 200 并发查询，错误率 < 1% | 压测脚本 |
+
+## 8. 边界与异常
+
+| 编号 | 场景 | 期望行为 | 来源 |
+| --- | --- | --- | --- |
+| EDGE-001 | 导入文件超过大小/行数上限（默认 ≤20MB / ≤10 万行） | 413 并提示「文件超过上限，请拆分后重传」，不创建任务 | 评审建议 C-1 |
+| EDGE-002 | Excel 缺少必填列 | 整体拒绝，返回缺失列名清单，不写入任何数据 | 评审建议 C-2 |
+| EDGE-003 | 文件编码为 GBK 或无法识别 | 自动尝试 UTF-8/GBK 探测；均失败则拒绝并提示编码不支持 | 评审建议 C-2 |
+| EDGE-004 | 字段超长（title > 512、author > 128）或 URL/时间格式非法 | 该行失败并记入 `error_detail`（行号 + 列名 + 原因），其余行正常入库，任务状态置 `partial` | 评审建议 C-2 |
+| EDGE-005 | 导入任务中途中断 | 任务置 `failed` 并记录已处理数量，可重跑；重跑按 `dedup_hash` 幂等不产生重复数据 | 评审建议 C-7 |
+| EDGE-006 | 重复点击导入或生成报表（同一 `Idempotency-Key`） | 返回同一 taskId，不重复创建任务与数据 | 评审建议 C-5 |
+| EDGE-007 | 两人同时编辑同一关键词/阈值配置 | 后提交者收到 409「配置已被他人修改，请刷新后重试」，不静默覆盖 | 评审建议 C-5 |
+| EDGE-008 | 批量操作部分记录状态不满足 | 返回逐条结果 `{successIds, failedItems[]}`，前端展示失败明细，不做整体回滚 | 评审建议 C-6 |
+| EDGE-009 | 风险分正好为 50 / 70 / 90 | 按左闭右开命中唯一档位（50→站内信+邮件，70→短信，90→电话+短信+邮件），不重复通知 | 评审建议 C-3 |
+| EDGE-010 | 风险分小于 0 或大于 100 | 入库前 clamp 到 [0,100] 并记录告警日志 | 评审建议 C-3 |
+| EDGE-011 | 同一事件 29:59 与 30:01 各触发一次 | 29:59 正常发送；30:01 视为静默期外，正常发送（区间左闭右开） | 评审建议 C-4 |
+| EDGE-012 | 同一事件并发触发两次预警 | 唯一索引 + 原子 upsert 保证仅一条记录发送成功，另一条返回「静默期内已报警」 | 评审建议 C-4 |
+| EDGE-013 | 静默期内风险等级升高（如 60 → 92） | 允许补发一次更高级别通知，并更新 `alert_record.level` | 评审建议 C-4 / FR-029 |
+| EDGE-014 | 当日无值班人 | 通知兜底接收人（`is_backup=1` 或超级管理员），并在发送记录中标注兜底 | 评审建议 R-02 |
+| EDGE-015 | DeepSeek 超时（>10s）/429/无 API Key/返回非 JSON | 降级规则打分，`model_version='rule-fallback'`，入库不阻塞，前端显示「AI 增强未启用」 | 评审建议 B-4 / C-7 |
+| EDGE-016 | 库中 0 条舆情 | 看板卡片显示 0，图表显示空态占位文案，接口返回空数组而非报错 | 评审建议 C-8 |
+| EDGE-017 | 未维护任何关键词即导入数据 | 全部记录记为「未命中」不入库，返回提示「请先配置主体词与负面词」 | 评审建议 C-8 |
+| EDGE-018 | 聚类样本低于最小阈值（默认 10 条） | 不生成簇，任务返回「样本不足」提示而非空簇 | 评审建议 C-8 |
+| EDGE-019 | 传播图谱无节点 | 详情页显示空态「暂无传播数据」，不报错 | 评审建议 C-8 |
+| EDGE-020 | 语义检索时 embedding 模型不可用 | 自动回落零依赖哈希向量（`hashing-bigram-v1`）并在界面标注降级说明，不阻断检索 | 评审建议 R-04 / v1.1 修订 |
+| EDGE-021 | 跨天/跨月/跨时区统计 | 统一 `Asia/Shanghai`，按 `publish_time` 聚合，报表与看板口径一致 | 评审建议 C-9 |
+| EDGE-022 | 账号被禁用/删除后仍持有效 JWT | 每次请求校验 `status`，返回 401 并引导重新登录 | 评审建议 C-10 |
+| EDGE-023 | 密码连续错误 5 次 | 锁定 15 分钟并返回 423；登录成功重置计数 | 评审建议 C-10 |
+| EDGE-024 | refresh token 过期 | 返回 401，前端清理本地凭证并跳转登录页 | 评审建议 C-10 |
+| EDGE-025 | 操作日志记录含密码/手机号/密钥的请求参数 | 按字段黑名单脱敏后落库，任何日志与接口响应均无明文 | 评审建议 C-11 |
+| EDGE-026 | 已软删除的舆情 | 不参与任何统计、看板、预警与检索；仅回收站可见并可恢复 | 评审建议 C-12 |
+| EDGE-027 | 已触发预警的舆情被标记误报 | 该条不计入统计，其 `alert_record.status` 置 `revoked` 并记录撤销原因，进入反馈池 | 评审建议 C-12 |
+| EDGE-028 | 关键词被现网规则引用时删除 | 返回 409 并提示引用关系，需先解除引用 | 评审建议 R-15 |
+| EDGE-029 | 搜索关键词为空或超长（>100 字） | 400 并提示长度要求，不执行全表扫描 | 评审建议 R-05 |
+| EDGE-030 | 报表区间跨度过大（>1 年）或 `rangeStart >= rangeEnd` | 400 并提示区间约束 | 评审建议 R-14 |
+| EDGE-031 | 导出结果集超过上限（默认 20 万行） | 拒绝并提示收窄筛选条件后重试 | 评审建议 B-10 |
+| EDGE-032 | 报表文件已过保留期被清理 | 410 并提示重新生成 | 评审建议 R-14 |
+| EDGE-033 | 处置人尝试查看非本人且非本部门的工单 | 403 并记录越权审计日志 | 评审建议 R-13 |
+
+## 9. 验收标准
+
+- **AC-001**（对应 FR-003/FR-008/FR-026）：Given 管理员已登录且已配置主体词「深大食堂」与负面词「难吃」，When 上传一份含正负混合内容的 CSV（含正例「深大食堂很好吃」与负例「深大食堂难吃」），Then 仅负例入库，接口返回成功/失败条数与行级错误明细，且「不难吃」等否定表达不入库。
+- **AC-002**（对应 FR-015/FR-016）：Given 一条新入库舆情，When 分析流程完成，Then 详情页展示风险分、负面等级、情绪强度、负面摘要与 `model_version`；当 LLM 不可用时 `model_version` 为 `rule-fallback` 且仍返回完整结果。
+- **AC-003**（对应 FR-028～FR-031/EDGE-009/EDGE-012）：Given 一条风险分 85 的舆情，When 触发预警，Then 生成 1 条 `alert_record`（等级为短信档）与对应 `alert_send_log`（标注 `is_simulated`）；同事件 30 分钟内再次触发不再新增记录；风险分 90 的舆情按最高档同时产生电话、短信、邮件三条发送记录。
+- **AC-004**（对应 FR-023/NFR-001/NFR-002）：Given 库中已有 1 万条舆情，When 分析员打开数据看板，Then 全部图表、概览卡片与最近舆情列表在 2 秒内渲染完成，列表接口 P95 < 500ms。
+- **AC-005**（对应 FR-041/FR-043）：Given 处置人收到派单，When 将工单状态更新为「已回复」并归档，Then 监控列表状态同步、`dispatch_timeline` 新增记录，`sys_operation_log` 记录操作人、时间与变更前后值。
+- **AC-006**（对应 FR-002/NFR-007/EDGE-033）：Given 只读访客登录，When 访问系统管理、派单或状态流转接口，Then 返回 403；前端不渲染上述入口。
+- **AC-007**（对应 FR-017/FR-014/EDGE-027）：Given 一条已触发预警的舆情，When 标记误报，Then 该条不参与看板与报表统计、其预警记录 `status='revoked'`、进入反馈池；撤销误报后统计恢复。
+- **AC-008**（对应 FR-003/EDGE-001/EDGE-004/NFR-004）：Given 一份 10 万行 CSV，When 上传，Then 系统转为异步任务且在导入过程中其他接口正常可用；任务完成后可查询成功/失败/剩余条数并下载行级错误明细。
+- **AC-009**（对应 FR-018/FR-019/EDGE-018）：Given 一个时间窗内有 50 条舆情，When 执行聚类任务，Then 返回 `task_id`，轮询到完成后得到话题簇列表（名称、关键词、热度、样本数、趋势）；样本不足时返回「样本不足」提示。
+- **AC-010**（对应 FR-020/FR-021）：Given 一条已有传播数据的舆情，When 打开分析详情页，Then 图谱渲染节点与边、标注 KOL 与平台分布，并给出扩散趋势判定。
+- **AC-011**（对应 FR-026/FR-027/NFR-003）：Given 库中 5 万条舆情，When 使用关键词检索与语义检索，Then 关键词检索 P95 < 500ms 且命中高亮，语义检索返回按相似度排序的结果且 P95 < 1s。
+- **AC-012**（对应 FR-033～FR-036/NFR-005）：Given 分析员选择近 7 天区间，When 生成周报并选择 PDF，Then 任务异步完成、PDF 中文无乱码、包含时间/平台/等级/情绪/处置多维统计，且可下载。
+- **AC-013**（对应 FR-038/FR-039/FR-041/NFR-008）：Given 管理员配置了短信与 SMTP 密钥，When 查询配置接口与操作日志，Then 密钥字段为掩码，日志中无明文密钥与手机号。
+- **AC-014**（对应 FR-051/EDGE-016～EDGE-019）：Given 数据库为空且未配置关键词，When 打开看板与导入数据，Then 看板展示空态占位而非报错，导入返回「请先配置关键词」的明确提示。
+- **AC-015**（对应 FR-046）：Given 管理员在看板输入「今日深大食堂的负面舆情主要集中在哪几个方面」，When 提交，Then 返回结构化回答与引用舆情列表；LLM 不可用时返回基于统计的规则化摘要而非报错。
+
+## 10. 实现任务拆解（供 vibe coding）
+
+1. [ ] **T-01 工程骨架与规范**（依赖：无）：后端 FastAPI 分层目录（api/services/repositories/models/schemas/core）、统一响应体与异常处理、traceId 中间件、结构化日志、Alembic 配置；前端 Vite + Vue3 + TS + Element Plus + Pinia + Router 骨架与 Axios 拦截器。
+2. [ ] **T-02 数据库建模与初始化**（依赖：T-01）：按第 5 章创建全部表、索引（含 ngram FULLTEXT、唯一索引、组合索引）、外键约束；编写初始化脚本与种子数据（4 角色、权限树、默认预警规则、平台字典、示例关键词）。
+3. [ ] **T-03 认证与 RBAC**（依赖：T-02）：登录/刷新/登出、JWT 签发与校验、账号状态与锁定策略、权限码校验依赖、`/auth/me` 菜单树与权限码、登录限流与审计。
+4. [ ] **T-04 系统管理模块**（依赖：T-03）：用户/角色/权限 CRUD、角色×权限矩阵、系统配置（含密钥掩码）、操作日志查询与导出、Alembic 迁移执行。
+5. [ ] **T-05 关键词与规则管理**（依赖：T-02）：主体词/负面词/白名单 CRUD 与命中统计、灵敏度配置、AI 推荐负面词（含词频降级）、乐观锁与引用校验。
+6. [ ] **T-06 匹配与打分引擎**（依赖：T-05）：jieba 分词、同句/30 字窗口命中、否定抑制、白名单过滤、规则风险打分与等级映射、阈值 clamp；单元测试覆盖 ≥80%。
+7. [ ] **T-07 采集接入与导入任务**（依赖：T-02/T-06）：Excel/CSV 解析（编码探测、字段映射、逐行校验）、大小与行数上限、异步任务与进度查询、行级错误明细导出、模拟数据生成器、采集适配器接口与调度占位。
+8. [ ] **T-08 情感分析与 LLM 降级层**（依赖：T-06）：DeepSeek 接入（timeout/重试/熔断/结构化输出校验）、负面摘要、AI 处置建议、`model_version` 标注、自动探测与手动开关。
+9. [ ] **T-09 舆情监控列表与处置**（依赖：T-07/T-08）：多条件筛选与游标分页、列表与详情接口、状态流转、批量操作与逐条结果、软删除与回收站、误报标记与撤销、误报反馈池。
+10. [ ] **T-10 事件归并与静默期**（依赖：T-09）：事件指纹生成、跨平台归并、`silence_key` 唯一索引原子去重、静默期升级补发、并发竞态测试。
+11. [ ] **T-11 预警中心**（依赖：T-10/T-04）：分级规则配置（左闭右开校验）、通道适配器（站内信/邮件/短信/电话，含 mock 与 `alert_send_log`）、值班表与兜底、预警确认与状态流转、发送记录查询与重试。
+12. [ ] **T-12 派单、归档与复盘**（依赖：T-09）：派单接口与「我的待办」、工单状态机与时间线、归档中心（只读约束）、复盘视图（时间线/耗时/渠道效果）。
+13. [ ] **T-13 参数优化与向量化**（依赖：T-08）：本地 `bge-small-zh` 向量生成、`embedding` 写入、numpy 余弦检索接口、倒排表写入与命中统计、关键词检索接口（ngram 或倒排）、空态与降级处理。
+14. [ ] **T-14 热点聚类**（依赖：T-13）：TF-IDF + MiniBatchKMeans 聚类任务（202 + task_id + 进度）、簇命名（LLM 优先/关键词降级）、热度与趋势计算、最小样本阈值。
+15. [ ] **T-15 传播图谱分析**（依赖：T-10/T-14）：节点与边生成算法、影响力分与 KOL 判定（P90）、平台分布与扩散趋势、图谱查询接口。
+16. [ ] **T-16 数据看板**（依赖：T-09/T-15）：预聚合表 `yuqing_stat_daily` 与 APScheduler 每 5 分钟物化、TTL 缓存、概览/趋势/情绪指数/热度榜/最近列表接口、前端 ECharts 按需引入与四断点响应式布局。
+17. [ ] **T-17 报表中心与导出**（依赖：T-16）：日报/周报/自定义区间任务、多维统计与同环比、Excel（write_only 流式）/CSV/PDF（注册中文字体）导出、文件保留期与失败重试。
+18. [ ] **T-18 快捷 AI 问答与消息中心**（依赖：T-16）：问答接口与模板、引用舆情、规则化降级摘要、站内消息推送与已读未读。
+19. [ ] **T-19 前端页面装配与联调**（依赖：T-03～T-18）：数据看板、监控列表、分析详情、预警中心、报表中心、系统管理六大模块页面、权限渲染、暗色主题与大屏模式、30s 轮询刷新。
+20. [ ] **T-20 交付验证**（依赖：T-19）：AC-001～AC-015 逐条验证、边界用例（EDGE-001～EDGE-033）用例化、并发与故障注入测试、10 万条压测、多分辨率截图比对、一键启动脚本与 README。
+
+## 11. 变更日志
+
+| 版本 | 日期 | 变更内容 | 触发来源 |
+| --- | --- | --- | --- |
+| v1.1 | 2026-10-13 | 实现期增量修订（4 项，均不改变需求与验收标准，仅细化实现口径）：<br/>① **EDGE-020 由「返回 503」调整为「自动回落零依赖哈希向量（`hashing-bigram-v1`）并在界面标注降级」**，使语义检索在未安装 sentence-transformers 时仍可离线可用；真语义模型改为**显式启用**（`EMBEDDING_PROBE_BGE=true`）并在启动期由后台线程探测、带 30s 看门狗超时，**请求路径绝不触发模型加载**（实测：自动探测会因 torch 导入与模型解析争用，使并发请求阻塞 10s 以上）；向量按 `embedding_model` 隔离，模型切换后缓存与检索只使用同模型向量；<br/>② 模拟造数以任务号作为**批次号**参与数据生成，避免重复造数被 `dedup_hash` 全量拦截；<br/>③ 导入/造数/聚类/向量化/报表任务在提交后台线程前**先提交事务**，避免子会话读不到任务行导致状态滞留 `queued`；<br/>④ `alert_send_log` 定位为**纯追加审计日志**（不引入软删除），查询与统计不再过滤 `deleted_at` | 开发实施验证（T-07/T-11/T-13/T-17 联调） |
+| v1.0 | 2026-10-12 | 定稿生效：人工闸门二评审通过，状态由「草稿」改为「已生效」；正文内容不变（仅版本号与状态变更），确认语义检索采用本地 embedding + 向量列、DeepSeek 默认开启且规则降级、风险分口径唯一化 | 人工闸门二通过 |
+| v0.1 | 2026-10-12 | 初稿：基于原始需求 + 结构化提示词 + 三轮评审（功能完整性 A-1～A-12 / 技术可行性 B-1～B-12 / 边界异常 C-1～C-12）合并去重为 R-01～R-27，经人工闸门一全部采纳后落盘；确定语义检索采用本地 embedding + 向量列、DeepSeek 默认开启且规则降级 | 原始需求 + 三轮评审汇总 |
+
+## 12. 附录
+
+### 12.1 菜单树与基线映射（对应 R-13）
+
+```
+├── 数据看板 Dashboard            ← 原「后台控制面板」
+│   ├── 可视化区（趋势 / 情绪指数 / 热度榜 / 分布）
+│   ├── 概览卡片
+│   ├── 最近负面舆情
+│   └── 快捷 AI 问答
+├── 监控列表 Monitor
+│   ├── 舆情列表（筛选 / 排序 / 批量操作）
+│   ├── 我的待办（仅处置人可见）
+│   ├── 回收站
+│   └── 归档中心
+├── 分析详情 Analysis
+│   ├── 情感倾向分析
+│   ├── 热点话题聚类
+│   └── 传播路径与影响力
+├── 预警中心 Alert
+│   ├── 预警列表
+│   ├── 分级规则与静默期
+│   ├── 值班表
+│   └── 通知发送记录
+├── 报表中心 Report
+│   ├── 日报 / 周报生成
+│   ├── 自定义区间报表
+│   └── 导出任务与下载
+└── 系统管理 System               ← 原「系统设置」+「舆情关键词设置」
+    ├── 关键词设置（主体词 / 负面触发词 / 白名单 / 推荐）
+    ├── 模型与灵敏度
+    ├── 短信接口 / 邮箱接口
+    ├── 用户与角色管理
+    ├── 操作日志审计
+    └── 系统参数与字典
+```
+> 基线四层菜单（后台控制面板 / 舆情关键词设置 / 舆情列表 / 系统设置）均已保留：关键词设置与系统设置归入「系统管理」，舆情列表对应「监控列表」。
+
+### 12.2 角色 × 功能权限矩阵（对应 R-13）
+
+| 功能 | super_admin | analyst | operator | viewer |
+| --- | --- | --- | --- | --- |
+| 数据看板查看 | ✅ | ✅ | ✅ | ✅ |
+| 快捷 AI 问答 | ✅ | ✅ | ✅ | ❌ |
+| 监控列表查看 | ✅ | ✅ | ✅ | ✅ |
+| 舆情详情 / 传播图谱 | ✅ | ✅ | ✅ | ✅（只读） |
+| 情感分析 / 聚类执行 | ✅ | ✅ | ❌ | ❌ |
+| 语义检索 | ✅ | ✅ | ✅ | ❌ |
+| 派单 / 工单流转 / 归档 | ✅ | ✅ | ✅（仅本人工单） | ❌ |
+| 标记误报 / 撤销 | ✅ | ✅ | ✅ | ❌ |
+| 舆情删除 / 回收站恢复 | ✅ | ❌ | ❌ | ❌ |
+| 预警查看 / 确认 | ✅ | ✅ | ✅（本人或兜底） | ✅（只读） |
+| 预警规则 / 值班表配置 | ✅ | ❌ | ❌ | ❌ |
+| 报表生成 / 下载 | ✅ | ✅ | ❌ | ❌ |
+| 数据导出（明细） | ✅ | ✅ | ❌ | ❌ |
+| 关键词配置 | ✅ | ❌ | ❌ | ❌ |
+| 模型与灵敏度 / 通道配置 / 阈值 | ✅ | ❌ | ❌ | ❌ |
+| 用户与角色管理 | ✅ | ❌ | ❌ | ❌ |
+| 操作日志审计 / 导出 / 保留期 | ✅ | ❌ | ❌ | ❌ |
+
+### 12.3 风险分与等级映射（对应 R-09）
+
+| 风险分区间 | 负面等级 | 默认预警档 | 通知渠道 |
+| --- | --- | --- | --- |
+| 0–39 | 轻微抱怨 | 不预警（仅入库与看板） | — |
+| 40–49 | 轻微抱怨 | 不预警（仅入库与看板） | — |
+| 50–69 | 明显投诉 | 低档 | 站内信 + 邮件 |
+| 70–89 | 明显投诉 | 中档 | 短信 |
+| 90–100 | 重大危机 | 高档 | 电话 + 短信 + 邮件 |
+
+> 参考实现 `code/舆情监控工作流V2.py` 的 `≥70 红 / 40–69 橙 / <40 蓝` 仅作为路由演示阈值，本规约以本表为唯一口径；两级阈值均可由管理员在 `alert_rule` 中配置，且必须保持区间连续、左闭右开、最高档闭区间。
+
+### 12.4 待确认项
+
+本期无（原结构化提示词中的不确定项已由人工闸门一全部裁决：语义检索方案、DeepSeek 默认行为、R-01～R-27 全部采纳）。

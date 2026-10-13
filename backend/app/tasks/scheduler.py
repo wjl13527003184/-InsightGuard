@@ -1,0 +1,169 @@
+"""定时任务调度（NFR-004 / R-19 / FR-042）。
+
+- 每 N 分钟：物化 `yuqing_stat_daily` 并清空看板缓存；
+- 每 30 分钟：补齐缺失的语义向量；
+- 每小时：刷新关键词命中计数、清理过期报表文件；
+- 每日 02:30：重建近 7 天事件的传播图；
+- 每日 03:10：清理超过保留期的操作日志。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from apscheduler.schedulers.background import BackgroundScheduler
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.db.session import session_scope
+
+logger = get_logger(__name__)
+
+_scheduler: BackgroundScheduler | None = None
+
+
+def _materialize() -> None:
+    from app.services import dashboard_service
+
+    with session_scope() as db:
+        dashboard_service.materialize_stats(db, days=30)
+    dashboard_service.clear_cache()
+
+
+def _backfill_embeddings() -> None:
+    from app.services import embedding_service
+
+    with session_scope() as db:
+        result = embedding_service.ensure_embeddings(db, limit=500)
+    if result.get("updated"):
+        logger.info("语义向量补齐完成", extra=result)
+
+
+def _refresh_keyword_counters() -> None:
+    from app.services import keyword_service
+
+    with session_scope() as db:
+        keyword_service.refresh_hit_counters(db)
+
+
+def _cleanup_reports() -> None:
+    from app.services import report_service
+
+    with session_scope() as db:
+        result = report_service.cleanup_expired(db)
+    if result.get("removed"):
+        logger.info("过期报表已清理", extra=result)
+
+
+def _purge_logs() -> None:
+    from app.services import system_service
+
+    with session_scope() as db:
+        removed = system_service.purge_expired_logs(db)
+    if removed:
+        logger.info("过期操作日志已清理", extra={"removed": removed})
+
+
+def _rebuild_propagation() -> None:
+    from sqlalchemy import select
+
+    from app.models.post import YuqingEvent
+    from app.services import propagation_service
+
+    with session_scope() as db:
+        events = db.execute(
+            select(YuqingEvent.event_id)
+            .where(YuqingEvent.deleted_at.is_(None), YuqingEvent.status == "active")
+            .order_by(YuqingEvent.last_seen_at.desc())
+            .limit(200)
+        ).scalars().all()
+        built = 0
+        for event_id in events:
+            try:
+                propagation_service.build_for_event(db, event_id)
+                built += 1
+            except Exception:  # noqa: BLE001
+                logger.exception("传播图重建失败", extra={"eventId": event_id})
+    if built:
+        logger.info("传播图批量重建完成", extra={"events": built})
+
+
+def _scan_alerts_for_recent() -> None:
+    """对最近入库但尚无预警记录的高分舆情补发预警（防止导入时通道异常导致漏报）。"""
+    from sqlalchemy import select
+
+    from app.models.alert import AlertRecord
+    from app.models.post import YuqingAnalysis, YuqingPost
+    from app.services import alert_service
+
+    with session_scope() as db:
+        rows = db.execute(
+            select(YuqingPost, YuqingAnalysis)
+            .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
+            .outerjoin(AlertRecord, AlertRecord.post_id == YuqingPost.id)
+            .where(
+                YuqingPost.deleted_at.is_(None),
+                YuqingAnalysis.is_false_positive == 0,
+                YuqingAnalysis.risk_score >= 50,
+                AlertRecord.id.is_(None),
+            )
+            .order_by(YuqingPost.id.desc())
+            .limit(200)
+        ).all()
+        triggered = 0
+        for post, analysis in rows:
+            result = alert_service.trigger(
+                db, post=post, risk_score=analysis.risk_score, subject_id=post.subject_id
+            )
+            triggered += 1 if result.get("triggered") else 0
+        if triggered:
+            logger.info("补充触发预警", extra={"count": triggered})
+
+
+def start_scheduler() -> BackgroundScheduler:
+    global _scheduler
+    if _scheduler is not None:
+        return _scheduler
+
+    scheduler = BackgroundScheduler(timezone=settings.TIMEZONE, daemon=True)
+    interval = max(1, settings.STAT_MATERIALIZE_MINUTES)
+    scheduler.add_job(_materialize, "interval", minutes=interval, id="materialize_stats",
+                      max_instances=1, coalesce=True)
+    scheduler.add_job(_backfill_embeddings, "interval", minutes=30, id="backfill_embeddings",
+                      max_instances=1, coalesce=True)
+    scheduler.add_job(_refresh_keyword_counters, "interval", hours=1, id="refresh_keyword",
+                      max_instances=1, coalesce=True)
+    scheduler.add_job(_cleanup_reports, "interval", hours=1, id="cleanup_reports",
+                      max_instances=1, coalesce=True)
+    scheduler.add_job(_scan_alerts_for_recent, "interval", minutes=max(5, interval * 2),
+                      id="scan_alerts", max_instances=1, coalesce=True)
+    scheduler.add_job(_rebuild_propagation, "cron", hour=2, minute=30, id="rebuild_propagation")
+    scheduler.add_job(_purge_logs, "cron", hour=3, minute=10, id="purge_logs")
+
+    scheduler.start()
+    _scheduler = scheduler
+    logger.info(
+        "定时任务已启动",
+        extra={"jobs": [job.id for job in scheduler.get_jobs()], "materializeMinutes": interval},
+    )
+    return scheduler
+
+
+def stop_scheduler() -> None:
+    global _scheduler
+    if _scheduler is not None:
+        _scheduler.shutdown(wait=False)
+        _scheduler = None
+        logger.info("定时任务已停止")
+
+
+def job_status() -> list[dict[str, Any]]:
+    if _scheduler is None:
+        return []
+    return [
+        {
+            "id": job.id,
+            "nextRunTime": job.next_run_time.strftime("%Y-%m-%d %H:%M:%S") if job.next_run_time else None,
+        }
+        for job in _scheduler.get_jobs()
+    ]

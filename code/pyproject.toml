@@ -1,0 +1,17 @@
+[project]
+name = "langchain-langgraph-project"
+version = "0.1.0"
+description = "LangGraph 四个实战项目：智能客服 / 医疗问诊多Agent / 舆情监控 / 并行代码审查"
+requires-python = ">=3.13"
+dependencies = [
+    "langgraph>=0.3.0",
+    "langchain-core>=0.3.0",
+    "langchain-deepseek>=1.1.0",
+    "pydantic>=2.0.0",
+    "typing-extensions>=4.12.0",
+    "langchain>=1.4.4",
+]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true

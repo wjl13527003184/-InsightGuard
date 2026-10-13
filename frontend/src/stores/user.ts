@@ -1,0 +1,79 @@
+import { defineStore } from 'pinia'
+
+import { authApi, type CurrentUser, type MenuNode } from '@/api'
+import { clearTokens, getToken, setTokens } from '@/api/request'
+
+interface UserState {
+  token: string
+  profile: CurrentUser | null
+  loading: boolean
+}
+
+export const useUserStore = defineStore('user', {
+  state: (): UserState => ({
+    token: getToken(),
+    profile: null,
+    loading: false,
+  }),
+
+  getters: {
+    isLogin: (state) => Boolean(state.token),
+    roles: (state) => state.profile?.roles ?? [],
+    permissions: (state) => new Set(state.profile?.permissions ?? []),
+    menu: (state) => state.profile?.menu ?? [],
+    displayName: (state) => state.profile?.nickname || state.profile?.username || '',
+    roleLabel: (state) => {
+      const map: Record<string, string> = {
+        super_admin: '超级管理员',
+        analyst: '舆情分析员',
+        operator: '处置/值班人员',
+        viewer: '只读访客',
+      }
+      return (state.profile?.roles ?? []).map((code) => map[code] ?? code).join(' / ')
+    },
+  },
+
+  actions: {
+    /** 是否具备权限（超级管理员拥有全部权限） */
+    can(code?: string | string[]): boolean {
+      if (!code) return true
+      if (this.roles.includes('super_admin')) return true
+      const codes = Array.isArray(code) ? code : [code]
+      return codes.some((item) => this.permissions.has(item))
+    },
+
+    async login(username: string, password: string) {
+      const data = await authApi.login({ username, password })
+      setTokens(data.accessToken, data.refreshToken)
+      this.token = data.accessToken
+      await this.loadProfile()
+      return data
+    },
+
+    async loadProfile() {
+      if (!this.token) return null
+      this.loading = true
+      try {
+        this.profile = await authApi.me()
+        return this.profile
+      } finally {
+        this.loading = false
+      }
+    },
+
+    async logout() {
+      try {
+        if (this.token) await authApi.logout()
+      } catch {
+        /* 忽略登出接口异常 */
+      }
+      clearTokens()
+      this.token = ''
+      this.profile = null
+    },
+
+    findMenu(menu: MenuNode[], code: string): MenuNode | undefined {
+      return menu.find((item) => item.code === code)
+    },
+  },
+})

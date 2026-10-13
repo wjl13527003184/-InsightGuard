@@ -1,0 +1,52 @@
+# 舆情分析平台 - 后端依赖
+# Python 3.11+
+
+# Web 框架
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+
+# 数据校验与配置
+pydantic==2.10.4
+pydantic-settings==2.7.0
+
+# 数据库
+SQLAlchemy==2.0.36
+PyMySQL==1.1.1
+cryptography==44.0.0
+alembic==1.14.0
+
+# 认证与加密
+PyJWT==2.10.1
+bcrypt==4.2.1
+
+# 数据处理与文件
+openpyxl==3.1.5
+pandas==2.2.3
+
+# 中文分词与算法（规则打分、聚类）
+jieba==0.42.1
+numpy==2.2.1
+scikit-learn==1.6.0
+
+# 报表导出（中文字体）
+reportlab==4.2.5
+
+# HTTP 客户端（LLM 调用）
+httpx==0.28.1
+
+# 调度与缓存
+APScheduler==3.11.0
+cachetools==5.5.0
+
+# 测试
+pytest==8.3.4
+pytest-cov==6.0.0
+
+# ---------- 可选依赖（缺失时系统自动降级，不影响启动） ----------
+# 语义检索向量模型：pip install sentence-transformers
+# sentence-transformers==3.3.1
+# 向量近邻索引（>5 万条时可选）：pip install faiss-cpu
+# faiss-cpu==1.9.0.post1
+# 若希望复用现有 LangGraph 演示代码的依赖，可另行安装：
+# langchain-deepseek>=1.1.0
