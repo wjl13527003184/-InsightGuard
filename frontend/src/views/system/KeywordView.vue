@@ -55,18 +55,13 @@
                 <template #empty><div class="yq-empty">暂无主体词</div></template>
               </el-table>
             </div>
-            <div class="pager">
-              <el-pagination
-                v-model:current-page="subjectPage.page"
-                v-model:page-size="subjectPage.pageSize"
-                :total="subjectPage.total"
-                :page-sizes="[10, 20, 50]"
-                layout="total, sizes, prev, pager, next"
-                background
-                @size-change="reloadSubjects"
-                @current-change="loadSubjects"
-              />
-            </div>
+            <PagerBar
+              v-model:page="subjectPage.page"
+              v-model:page-size="subjectPage.pageSize"
+              :total="subjectPage.total"
+              @change="loadSubjects"
+              @size-change="reloadSubjects"
+            />
           </el-tab-pane>
 
           <!-- 负面触发词 -->
@@ -103,18 +98,13 @@
                 <template #empty><div class="yq-empty">暂无负面触发词</div></template>
               </el-table>
             </div>
-            <div class="pager">
-              <el-pagination
-                v-model:current-page="wordPage.page"
-                v-model:page-size="wordPage.pageSize"
-                :total="wordPage.total"
-                :page-sizes="[10, 20, 50]"
-                layout="total, sizes, prev, pager, next"
-                background
-                @size-change="reloadWords"
-                @current-change="loadWords"
-              />
-            </div>
+            <PagerBar
+              v-model:page="wordPage.page"
+              v-model:page-size="wordPage.pageSize"
+              :total="wordPage.total"
+              @change="loadWords"
+              @size-change="reloadWords"
+            />
           </el-tab-pane>
 
           <!-- 组合规则 -->
@@ -149,18 +139,13 @@
                 <template #empty><div class="yq-empty">暂无组合规则</div></template>
               </el-table>
             </div>
-            <div class="pager">
-              <el-pagination
-                v-model:current-page="rulePage.page"
-                v-model:page-size="rulePage.pageSize"
-                :total="rulePage.total"
-                :page-sizes="[10, 20, 50]"
-                layout="total, sizes, prev, pager, next"
-                background
-                @size-change="reloadRules"
-                @current-change="loadRules"
-              />
-            </div>
+            <PagerBar
+              v-model:page="rulePage.page"
+              v-model:page-size="rulePage.pageSize"
+              :total="rulePage.total"
+              @change="loadRules"
+              @size-change="reloadRules"
+            />
           </el-tab-pane>
 
           <!-- 白名单与 AI 推荐 -->
@@ -323,6 +308,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 
 import { keywordApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
 import { useUserStore } from '@/stores/user'
 import { DEPT_OPTIONS, SENSE_LEVELS } from '@/utils/constants'
 import { formatDateTime } from '@/utils/format'
@@ -678,12 +664,6 @@ onMounted(async () => {
 
 .table-scroll {
   overflow-x: auto;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 12px;
 }
 
 .sub-panel {
