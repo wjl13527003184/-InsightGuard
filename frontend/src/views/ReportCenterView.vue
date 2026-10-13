@@ -132,30 +132,27 @@
         </el-table>
       </div>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @size-change="reloadTasks"
-          @current-change="loadTasks"
-        />
-      </div>
+      <PagerBar
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        @change="loadTasks"
+        @size-change="reloadTasks"
+      />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import dayjs from 'dayjs'
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { DocumentAdd, Refresh, Search } from '@element-plus/icons-vue'
 
 import { dashboardApi, reportApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
 import StatCard from '@/components/StatCard.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
 import { DIMENSION_OPTIONS } from '@/utils/constants'
 import { formatDateTime, formatFileSize } from '@/utils/format'
@@ -174,12 +171,8 @@ const RUNNING_STATUS = ['queued', 'running']
 const loading = reactive({ tasks: false })
 const creating = ref(false)
 const downloading = ref<number | null>(null)
-const rows = ref<Record<string, any>[]>([])
 const types = ref<Record<string, any>[]>([])
 const kpi = ref<Record<string, any>>({})
-const total = ref(0)
-const page = ref(1)
-const pageSize = ref(10)
 const range = ref<[string, string] | null>(null)
 
 const filters = reactive({ type: '', status: '', mine: false })
@@ -236,26 +229,28 @@ async function loadKpi() {
   }
 }
 
-async function loadTasks() {
-  loading.tasks = true
-  try {
-    const params: Record<string, unknown> = { page: page.value, pageSize: pageSize.value }
+const {
+  rows,
+  total,
+  page,
+  pageSize,
+  load: loadTasks,
+  reload: reloadTasks,
+} = usePagedList({
+  fetcher: (params) => reportApi.list(params),
+  params: () => {
+    const params: Record<string, unknown> = {}
     if (filters.type) params.type = filters.type
     if (filters.status) params.status = filters.status
     if (filters.mine) params.mine = true
-    const data = await reportApi.list(params)
-    rows.value = data.items as Record<string, any>[]
-    total.value = Number(data.total ?? rows.value.length)
-    syncPolling()
-  } finally {
-    loading.tasks = false
-  }
-}
-
-function reloadTasks() {
-  page.value = 1
-  loadTasks()
-}
+    return params
+  },
+  // 任务列表每页条数与其它页面不同，沿用原值 10
+  pageSize: 10,
+  loading: toRef(loading, 'tasks'),
+  // 每次加载后按最新数据决定是否继续轮询进行中的任务
+  onLoaded: syncPolling,
+})
 
 async function refreshAll() {
   await Promise.all([loadKpi(), loadTasks()])
@@ -387,12 +382,6 @@ onBeforeUnmount(stopPolling)
 .cell-title {
   font-weight: 600;
   font-size: 13px;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 
 @media (max-width: 768px) {

@@ -81,18 +81,13 @@
         </template>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @size-change="reload"
-          @current-change="load"
-        />
-      </div>
+      <PagerBar
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        @change="load"
+        @size-change="reload"
+      />
     </div>
 
     <PostDetailDrawer v-model="detailVisible" :post-id="currentPostId" />
@@ -104,15 +99,12 @@ import { onMounted, reactive, ref } from 'vue'
 import { Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
 
 import { dispatchApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import { DEPT_OPTIONS, DISPATCH_STATUS } from '@/utils/constants'
 import { formatDateTime, riskColor } from '@/utils/format'
 
-const loading = ref(false)
-const rows = ref<Record<string, any>[]>([])
-const total = ref(0)
-const page = ref(1)
-const pageSize = ref(20)
 const dateRange = ref<[string, string] | null>(null)
 const filters = reactive({ dept: '', keyword: '' })
 
@@ -120,7 +112,7 @@ const detailVisible = ref(false)
 const currentPostId = ref<number | null>(null)
 
 function buildParams(): Record<string, unknown> {
-  const params: Record<string, unknown> = { page: page.value, pageSize: pageSize.value }
+  const params: Record<string, unknown> = {}
   if (filters.dept) params.dept = filters.dept
   if (filters.keyword) params.keyword = filters.keyword
   if (dateRange.value) {
@@ -130,21 +122,10 @@ function buildParams(): Record<string, unknown> {
   return params
 }
 
-async function load() {
-  loading.value = true
-  try {
-    const data = await dispatchApi.archives(buildParams())
-    rows.value = data.items as Record<string, any>[]
-    total.value = Number(data.total ?? rows.value.length)
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  page.value = 1
-  load()
-}
+const { rows, total, page, pageSize, loading, load, reload } = usePagedList({
+  fetcher: (params) => dispatchApi.archives(params),
+  params: buildParams,
+})
 
 function resetFilters() {
   filters.dept = ''
@@ -170,12 +151,6 @@ onMounted(load)
 .cell-title {
   font-weight: 600;
   font-size: 13px;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 
 @media (max-width: 768px) {

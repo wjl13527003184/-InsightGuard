@@ -56,18 +56,13 @@
         </template>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @size-change="reload"
-          @current-change="load"
-        />
-      </div>
+      <PagerBar
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        @change="load"
+        @size-change="reload"
+      />
     </div>
   </div>
 </template>
@@ -78,35 +73,19 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
 import { postApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
 import { formatDateTime } from '@/utils/format'
 
 const userStore = useUserStore()
 
-const loading = ref(false)
 const restoring = ref<number | null>(null)
-const rows = ref<Record<string, any>[]>([])
-const total = ref(0)
-const page = ref(1)
-const pageSize = ref(20)
+const { rows, total, page, pageSize, loading, load, reload } = usePagedList({
+  fetcher: (params) => postApi.recycle(params),
+})
 
 const canRestore = computed(() => userStore.can(['post:restore', 'post:delete']))
-
-async function load() {
-  loading.value = true
-  try {
-    const data = await postApi.recycle({ page: page.value, pageSize: pageSize.value })
-    rows.value = data.items as Record<string, any>[]
-    total.value = Number(data.total ?? rows.value.length)
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  page.value = 1
-  load()
-}
 
 async function restore(row: Record<string, any>) {
   restoring.value = row.id as number
@@ -136,12 +115,6 @@ onMounted(load)
   display: inline-flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 
 @media (max-width: 768px) {

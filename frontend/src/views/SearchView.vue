@@ -95,18 +95,15 @@
           </div>
         </div>
 
-        <div v-if="form.mode === 'keyword' && totalPages > 1" class="pager">
-          <el-pagination
-            v-model:current-page="form.page"
-            v-model:page-size="form.pageSize"
-            :total="result.total"
-            :page-sizes="[10, 20, 50]"
-            layout="total, sizes, prev, pager, next, jumper"
-            background
-            @size-change="doSearch"
-            @current-change="doSearch"
-          />
-        </div>
+        <PagerBar
+          v-if="form.mode === 'keyword' && totalPages > 1"
+          v-model:page="form.page"
+          v-model:page-size="form.pageSize"
+          :total="result.total"
+          :layout="PAGE_LAYOUT_WITH_JUMPER"
+          @change="doSearch"
+          @size-change="doSearch"
+        />
       </div>
 
       <div class="yq-panel">
@@ -136,8 +133,10 @@ import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 
 import { postApi, searchApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
+import { PAGE_LAYOUT_WITH_JUMPER } from '@/utils/constants'
 import { formatDateTime, formatNumber, highlight, toDateRange, truncate } from '@/utils/format'
 
 const form = reactive({
@@ -350,12 +349,6 @@ onMounted(async () => {
 
 .stat-row:last-of-type {
   border-bottom: none;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 
 @media (max-width: 768px) {

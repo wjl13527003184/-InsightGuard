@@ -150,18 +150,15 @@
         </template>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next, jumper"
-          background
-          @size-change="reload"
-          @current-change="loadPosts"
-        />
-      </div>
+      <PagerBar
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="PAGE_SIZE_OPTIONS_LARGE"
+        :layout="PAGE_LAYOUT_WITH_JUMPER"
+        @change="loadPosts"
+        @size-change="reload"
+      />
     </div>
 
     <!-- 详情抽屉 -->
@@ -287,26 +284,28 @@ import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import { Download, MagicStick, RefreshLeft, Search, Upload, UploadFilled } from '@element-plus/icons-vue'
 
 import { collectApi, dispatchApi, postApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
-import { DEPT_OPTIONS, PRIORITY_OPTIONS } from '@/utils/constants'
+import {
+  DEPT_OPTIONS,
+  PAGE_LAYOUT_WITH_JUMPER,
+  PAGE_SIZE_OPTIONS_LARGE,
+  PRIORITY_OPTIONS,
+} from '@/utils/constants'
 import { formatDateTime, formatNumber, truncate } from '@/utils/format'
 
 const route = useRoute()
 const userStore = useUserStore()
 
-const loading = ref(false)
 const exporting = ref(false)
 const importing = ref(false)
 const generating = ref(false)
 const dispatching = ref(false)
 
-const rows = ref<Record<string, any>[]>([])
 const selection = ref<Record<string, any>[]>([])
-const total = ref(0)
-const page = ref(1)
-const pageSize = ref(20)
 const riskRange = ref<[number, number]>([0, 100])
 const dateRange = ref<[string, string] | null>(null)
 
@@ -347,8 +346,6 @@ const dispatchForm = reactive({ dept: '后勤部', priority: 'normal', remark: '
 
 function buildParams(): Record<string, unknown> {
   const params: Record<string, unknown> = {
-    page: page.value,
-    pageSize: pageSize.value,
     sort: filters.sort,
     riskMin: riskRange.value[0],
     riskMax: riskRange.value[1],
@@ -368,21 +365,10 @@ function buildParams(): Record<string, unknown> {
   return params
 }
 
-async function loadPosts() {
-  loading.value = true
-  try {
-    const data = await postApi.list(buildParams())
-    rows.value = data.items as Record<string, any>[]
-    total.value = Number(data.total ?? rows.value.length)
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  page.value = 1
-  loadPosts()
-}
+const { rows, total, page, pageSize, loading, load: loadPosts, reload } = usePagedList({
+  fetcher: (params) => postApi.list(params),
+  params: buildParams,
+})
 
 function resetFilters() {
   filters.keyword = ''
@@ -563,12 +549,6 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 
 .clickable-table :deep(.el-table__row) {

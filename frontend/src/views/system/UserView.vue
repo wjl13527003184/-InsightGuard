@@ -3,7 +3,7 @@
     <div class="yq-page-header">
       <div>
         <h2 class="yq-page-title">用户管理</h2>
-        <p class="yq-page-desc">账号、角色与启用状态维护 · 共 {{ pageState.total }} 个账号</p>
+        <p class="yq-page-desc">账号、角色与启用状态维护 · 共 {{ total }} 个账号</p>
       </div>
       <div class="yq-toolbar">
         <el-button :icon="Refresh" @click="reload">刷新</el-button>
@@ -30,7 +30,7 @@
     </div>
 
     <div class="yq-panel table-scroll">
-      <el-table v-loading="loading.rows" :data="rows" size="small" border style="width: 100%">
+      <el-table v-loading="rowsLoading" :data="rows" size="small" border style="width: 100%">
         <el-table-column prop="username" label="账号" min-width="130" />
         <el-table-column prop="nickname" label="昵称" min-width="120" />
         <el-table-column prop="dept" label="部门" width="110" />
@@ -62,18 +62,13 @@
         <template #empty><div class="yq-empty">暂无用户</div></template>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="pageState.page"
-          v-model:page-size="pageState.pageSize"
-          :total="pageState.total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @size-change="reload"
-          @current-change="loadRows"
-        />
-      </div>
+      <PagerBar
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        @change="loadRows"
+        @size-change="reload"
+      />
     </div>
 
     <el-dialog v-model="dialog.visible" :title="dialog.editing ? '编辑用户' : '新增用户'" width="500px">
@@ -125,6 +120,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
 
 import { systemApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
 import { DEPT_OPTIONS } from '@/utils/constants'
 import { formatDateTime } from '@/utils/format'
@@ -132,42 +129,37 @@ import { formatDateTime } from '@/utils/format'
 const userStore = useUserStore()
 const canEdit = computed(() => userStore.can('system:user'))
 
-const loading = reactive({ rows: false, saving: false })
+const loading = reactive({ saving: false })
 const filters = reactive<{ keyword: string; status: number | ''; dept: string; roleCode: string }>({
   keyword: '',
   status: '',
   dept: '',
   roleCode: '',
 })
-const pageState = reactive({ page: 1, pageSize: 10, total: 0 })
-const rows = ref<Record<string, any>[]>([])
 const roleOptions = ref<Record<string, any>[]>([])
 
 const dialog = reactive({ visible: false, editing: false, id: 0, form: {} as Record<string, any> })
 const resetDialog = reactive({ visible: false, id: 0, password: '' })
 
-async function loadRows() {
-  loading.rows = true
-  try {
-    const data = await systemApi.users({
-      keyword: filters.keyword || undefined,
-      status: filters.status === '' ? undefined : filters.status,
-      dept: filters.dept || undefined,
-      roleCode: filters.roleCode || undefined,
-      page: pageState.page,
-      pageSize: pageState.pageSize,
-    })
-    rows.value = (data.items ?? []) as Record<string, any>[]
-    pageState.total = Number(data.total ?? 0)
-  } finally {
-    loading.rows = false
-  }
-}
-
-function reload() {
-  pageState.page = 1
-  loadRows()
-}
+const {
+  rows,
+  total,
+  page,
+  pageSize,
+  loading: rowsLoading,
+  load: loadRows,
+  reload,
+} = usePagedList({
+  fetcher: (params) => systemApi.users(params),
+  params: () => ({
+    keyword: filters.keyword || undefined,
+    status: filters.status === '' ? undefined : filters.status,
+    dept: filters.dept || undefined,
+    roleCode: filters.roleCode || undefined,
+  }),
+  // 账号列表每页条数与其他列表页不同，沿用原值 10
+  pageSize: 10,
+})
 
 function resetFilters() {
   filters.keyword = ''
@@ -276,11 +268,5 @@ onMounted(async () => {
 
 .table-scroll {
   overflow-x: auto;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 </style>

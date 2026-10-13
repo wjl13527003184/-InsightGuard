@@ -3,7 +3,7 @@
     <div class="yq-page-header">
       <div>
         <h2 class="yq-page-title">操作日志审计</h2>
-        <p class="yq-page-desc">关键操作全量留痕 · 请求参数与密钥已脱敏 · 共 {{ pageState.total }} 条（FR-041）</p>
+        <p class="yq-page-desc">关键操作全量留痕 · 请求参数与密钥已脱敏 · 共 {{ total }} 条（FR-041）</p>
       </div>
       <div class="yq-toolbar">
         <el-button :icon="Refresh" @click="reload">刷新</el-button>
@@ -35,7 +35,7 @@
     </div>
 
     <div class="yq-panel table-scroll">
-      <el-table v-loading="loading.rows" :data="rows" size="small" border row-key="id" style="width: 100%">
+      <el-table v-loading="rowsLoading" :data="rows" size="small" border row-key="id" style="width: 100%">
         <el-table-column type="expand">
           <template #default="{ row }">
             <div class="expand-box">
@@ -72,18 +72,14 @@
         <template #empty><div class="yq-empty">暂无日志</div></template>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="pageState.page"
-          v-model:page-size="pageState.pageSize"
-          :total="pageState.total"
-          :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
-          background
-          @size-change="reload"
-          @current-change="loadRows"
-        />
-      </div>
+      <PagerBar
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="PAGE_SIZE_OPTIONS_LARGE"
+        @change="loadRows"
+        @size-change="reload"
+      />
     </div>
   </div>
 </template>
@@ -94,9 +90,12 @@ import { ElMessage } from 'element-plus'
 import { Download, Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
 
 import { systemApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
+import { usePagedList } from '@/composables/usePagedList'
+import { PAGE_SIZE_OPTIONS_LARGE } from '@/utils/constants'
 import { formatDateTime } from '@/utils/format'
 
-const loading = reactive({ rows: false, exporting: false })
+const loading = reactive({ exporting: false })
 const filters = reactive<{ keyword: string; module: string; action: string; result: number | '' }>({
   keyword: '',
   module: '',
@@ -104,8 +103,6 @@ const filters = reactive<{ keyword: string; module: string; action: string; resu
   result: '',
 })
 const dateRange = ref<[string, string] | null>(null)
-const pageState = reactive({ page: 1, pageSize: 20, total: 0 })
-const rows = ref<Record<string, any>[]>([])
 
 function buildFilters(): Record<string, unknown> {
   const params: Record<string, unknown> = {}
@@ -132,21 +129,18 @@ function pretty(value: unknown) {
   return JSON.stringify(value, null, 2)
 }
 
-async function loadRows() {
-  loading.rows = true
-  try {
-    const data = await systemApi.logs({ ...buildFilters(), page: pageState.page, pageSize: pageState.pageSize })
-    rows.value = (data.items ?? []) as Record<string, any>[]
-    pageState.total = Number(data.total ?? 0)
-  } finally {
-    loading.rows = false
-  }
-}
-
-function reload() {
-  pageState.page = 1
-  loadRows()
-}
+const {
+  rows,
+  total,
+  page,
+  pageSize,
+  loading: rowsLoading,
+  load: loadRows,
+  reload,
+} = usePagedList({
+  fetcher: (params) => systemApi.logs(params),
+  params: buildFilters,
+})
 
 function resetFilters() {
   filters.keyword = ''
@@ -173,12 +167,6 @@ onMounted(loadRows)
 <style scoped>
 .table-scroll {
   overflow-x: auto;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 
 .expand-box {

@@ -100,18 +100,14 @@
         </template>
       </el-table>
 
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50]"
-          layout="total, sizes, prev, pager, next, jumper"
-          background
-          @size-change="reload"
-          @current-change="loadList"
-        />
-      </div>
+      <PagerBar
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :layout="PAGE_LAYOUT_WITH_JUMPER"
+        @change="loadList"
+        @size-change="reload"
+      />
     </div>
 
     <el-drawer v-model="timelineVisible" :size="drawerSize" title="工单时间线" destroy-on-close>
@@ -146,25 +142,21 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 
 import { dispatchApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import StatCard from '@/components/StatCard.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
-import { DISPATCH_STATUS } from '@/utils/constants'
-import { formatDateTime, riskColor, truncate } from '@/utils/format'
-
-interface FlowAction {
-  label: string
-  status: string
-  type: string
-}
+import {
+  ARCHIVABLE_STATUSES,
+  DISPATCH_FLOW,
+  DISPATCH_STATUS,
+  PAGE_LAYOUT_WITH_JUMPER,
+  type FlowAction,
+} from '@/utils/constants'
+import { dictLabel, dictType, formatDateTime, riskColor, truncate } from '@/utils/format'
 
 const userStore = useUserStore()
-
-const loading = ref(false)
-const rows = ref<Record<string, any>[]>([])
-const total = ref(0)
-const page = ref(1)
-const pageSize = ref(20)
 
 const filters = reactive<{ status: string }>({ status: '' })
 const todo = ref<Record<string, any>>({})
@@ -185,66 +177,29 @@ const allEntries = computed<[string, number][]>(() =>
 )
 const mineTotal = computed(() => mineEntries.value.reduce((sum, [, value]) => sum + value, 0))
 
-/** 与后端状态机保持一致：pending → accepted → processing → replied → closed/archived */
-const FLOW: Record<string, FlowAction[]> = {
-  pending: [
-    { label: '接单', status: 'accepted', type: 'primary' },
-    { label: '忽略', status: 'ignored', type: 'info' },
-  ],
-  accepted: [
-    { label: '开始处理', status: 'processing', type: 'primary' },
-    { label: '忽略', status: 'ignored', type: 'info' },
-  ],
-  processing: [
-    { label: '标记已回复', status: 'replied', type: 'success' },
-    { label: '忽略', status: 'ignored', type: 'info' },
-  ],
-  replied: [
-    { label: '关闭', status: 'closed', type: 'info' },
-    { label: '重新处理', status: 'processing', type: 'warning' },
-  ],
-  ignored: [{ label: '重新处理', status: 'processing', type: 'warning' }],
-}
-
-const ARCHIVABLE = ['replied', 'ignored', 'closed']
-
 function flowActions(status: string): FlowAction[] {
-  return FLOW[status] ?? []
+  return DISPATCH_FLOW[status] ?? []
 }
 
 function canArchive(status: string): boolean {
-  return ARCHIVABLE.includes(status)
+  return ARCHIVABLE_STATUSES.includes(status)
 }
 
 function statusLabel(code?: string): string {
-  if (!code) return '-'
-  return DISPATCH_STATUS[code]?.label || code
+  return dictLabel(DISPATCH_STATUS, code)
 }
 
 function statusType(code?: string): string {
-  return DISPATCH_STATUS[code || '']?.type || 'info'
+  return dictType(DISPATCH_STATUS, code)
 }
+
+const { rows, total, page, pageSize, loading, load: loadList, reload } = usePagedList({
+  fetcher: (params) => dispatchApi.list(params),
+  params: () => (filters.status ? { mine: true, status: filters.status } : { mine: true }),
+})
 
 async function loadTodo() {
   todo.value = await dispatchApi.myTodo()
-}
-
-async function loadList() {
-  loading.value = true
-  try {
-    const params: Record<string, unknown> = { mine: true, page: page.value, pageSize: pageSize.value }
-    if (filters.status) params.status = filters.status
-    const data = await dispatchApi.list(params)
-    rows.value = (data.items ?? []) as Record<string, any>[]
-    total.value = Number(data.total ?? rows.value.length)
-  } finally {
-    loading.value = false
-  }
-}
-
-function reload() {
-  page.value = 1
-  loadList()
 }
 
 async function loadAll() {
@@ -296,12 +251,6 @@ onMounted(loadAll)
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
 }
 
 .tl-head {

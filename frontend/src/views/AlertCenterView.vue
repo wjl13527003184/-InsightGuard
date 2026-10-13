@@ -121,18 +121,13 @@
             </template>
           </el-table>
 
-          <div class="pager">
-            <el-pagination
-              v-model:current-page="page"
-              v-model:page-size="pageSize"
-              :total="total"
-              :page-sizes="[10, 20, 50]"
-              layout="total, sizes, prev, pager, next"
-              background
-              @size-change="reloadList"
-              @current-change="loadList"
-            />
-          </div>
+          <PagerBar
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :total="total"
+            @change="loadList"
+            @size-change="reloadList"
+          />
         </div>
       </el-tab-pane>
 
@@ -428,23 +423,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, toRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 
 import { alertApi, systemApi } from '@/api'
+import PagerBar from '@/components/PagerBar.vue'
 import StatCard from '@/components/StatCard.vue'
+import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
 import { ALERT_LEVEL, ALERT_STATUS, CHANNEL_LABELS } from '@/utils/constants'
-import { formatDateTime, riskColor } from '@/utils/format'
+import { dictType, formatDateTime, riskColor } from '@/utils/format'
 
 const userStore = useUserStore()
 
 const activeTab = ref('list')
 const days = ref(7)
-const page = ref(1)
-const pageSize = ref(20)
-const total = ref(0)
 
 const loading = reactive({ overview: false, list: false, rules: false, duty: false, notify: false, test: false, config: false })
 const savingRules = ref(false)
@@ -452,7 +446,6 @@ const savingAck = ref(false)
 const retrying = ref('')
 
 const overview = ref<Record<string, any>>({})
-const alerts = ref<Record<string, any>[]>([])
 const ruleRows = ref<Record<string, any>[]>([])
 const originalRules = ref<Record<string, any>[]>([])
 const dutyRows = ref<Record<string, any>[]>([])
@@ -505,8 +498,28 @@ const levelSummary = computed(() => {
 })
 
 function statusType(status: string) {
-  return ALERT_STATUS[status]?.type || 'info'
+  return dictType(ALERT_STATUS, status)
 }
+
+/** 预警列表分页（复用页面既有的 `loading.list`，保持模板与其它面板的 loading 语义不变）。 */
+const {
+  rows: alerts,
+  total,
+  page,
+  pageSize,
+  load: loadList,
+  reload: reloadList,
+} = usePagedList({
+  fetcher: (params) => alertApi.list(params),
+  params: () => {
+    const params: Record<string, unknown> = { days: listFilters.days }
+    if (listFilters.level) params.level = listFilters.level
+    if (listFilters.status) params.status = listFilters.status
+    if (listFilters.mine) params.mine = true
+    return params
+  },
+  loading: toRef(loading, 'list'),
+})
 
 async function loadOverview() {
   loading.overview = true
@@ -516,26 +529,6 @@ async function loadOverview() {
   } finally {
     loading.overview = false
   }
-}
-
-async function loadList() {
-  loading.list = true
-  try {
-    const params: Record<string, unknown> = { page: page.value, pageSize: pageSize.value, days: listFilters.days }
-    if (listFilters.level) params.level = listFilters.level
-    if (listFilters.status) params.status = listFilters.status
-    if (listFilters.mine) params.mine = true
-    const data = await alertApi.list(params)
-    alerts.value = data.items as Record<string, any>[]
-    total.value = Number(data.total ?? alerts.value.length)
-  } finally {
-    loading.list = false
-  }
-}
-
-function reloadList() {
-  page.value = 1
-  loadList()
 }
 
 async function loadRules() {
@@ -761,10 +754,10 @@ onMounted(async () => {
   gap: 4px;
 }
 
-.pager {
-  display: flex;
-  justify-content: flex-end;
-  padding: 12px 14px;
+.channel-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 @media (max-width: 768px) {

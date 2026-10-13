@@ -1,5 +1,14 @@
 /** 枚举字典与配色（与后端 sys_dict / 附录 12.3 保持一致）。 */
 
+/** 分页默认值（原先在 10+ 个视图内各自硬编码 `ref(20)`）。 */
+export const PAGE_SIZE_DEFAULT = 20
+/** 分页可选项（长列表页传入带 100 的版本，见 PAGE_SIZE_OPTIONS_LARGE）。 */
+export const PAGE_SIZE_OPTIONS = [10, 20, 50]
+export const PAGE_SIZE_OPTIONS_LARGE = [10, 20, 50, 100]
+/** 分页布局：默认与带「跳页」两种。 */
+export const PAGE_LAYOUT = 'total, sizes, prev, pager, next'
+export const PAGE_LAYOUT_WITH_JUMPER = 'total, sizes, prev, pager, next, jumper'
+
 /**
  * 风险分负面等级分界（唯一口径，对应后端 `app/core/constants.py` 与规约附录 12.3）：
  * 0–49 轻微抱怨 / 50–89 明显投诉 / 90–100 重大危机。
@@ -51,6 +60,41 @@ export const DISPATCH_STATUS: Record<string, { label: string; type: string }> = 
   archived: { label: '已归档', type: 'success' },
   false_positive: { label: '误报', type: 'info' },
 }
+
+/** 工单状态流转动作。 */
+export interface FlowAction {
+  label: string
+  status: string
+  type: string
+}
+
+/**
+ * 工单状态机（与后端 `app/services/dispatch_service.py` 保持一致）：
+ * pending → accepted → processing → replied → closed/archived。
+ * 原先硬编码在 `MyTodoView.vue` 内，属业务状态机定义，归入常量模块统一维护。
+ */
+export const DISPATCH_FLOW: Record<string, FlowAction[]> = {
+  pending: [
+    { label: '接单', status: 'accepted', type: 'primary' },
+    { label: '忽略', status: 'ignored', type: 'info' },
+  ],
+  accepted: [
+    { label: '开始处理', status: 'processing', type: 'primary' },
+    { label: '忽略', status: 'ignored', type: 'info' },
+  ],
+  processing: [
+    { label: '标记已回复', status: 'replied', type: 'success' },
+    { label: '忽略', status: 'ignored', type: 'info' },
+  ],
+  replied: [
+    { label: '关闭', status: 'closed', type: 'info' },
+    { label: '重新处理', status: 'processing', type: 'warning' },
+  ],
+  ignored: [{ label: '重新处理', status: 'processing', type: 'warning' }],
+}
+
+/** 允许归档的工单状态。 */
+export const ARCHIVABLE_STATUSES = ['replied', 'ignored', 'closed']
 
 export const ALERT_LEVEL: Record<string, { label: string; color: string }> = {
   low: { label: '低档预警', color: '#E6A23C' },

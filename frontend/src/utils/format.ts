@@ -63,3 +63,28 @@ export function riskColor(score?: number | null): string {
   const stop = RISK_COLOR_STOPS.find((item) => score >= item.min)
   return stop ? stop.color : RISK_COLOR_UNKNOWN
 }
+
+/**
+ * 字典标签渲染：`dictLabel(DISPATCH_STATUS, row.status)`。
+ *
+ * 抽自 `MyTodoView`、`AlertCenterView`、`ReportCenterView` 中各自实现的
+ * `statusLabel()`（`dict[code]?.label || code`），避免缺省值与兜底行为不一致。
+ */
+export function dictLabel<T extends { label: string }>(
+  dict: Record<string, T>,
+  code?: string | null,
+  fallback = '-',
+): string {
+  if (!code) return fallback
+  return dict[code]?.label || code
+}
+
+/** 字典标签配色：`dictType(ALERT_STATUS, row.status)`，未命中回落到 `info`。 */
+export function dictType(
+  dict: Record<string, { type?: string }>,
+  code?: string | null,
+  fallback = 'info',
+): string {
+  if (!code) return fallback
+  return dict[code]?.type || fallback
+}
