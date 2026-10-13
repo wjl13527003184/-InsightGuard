@@ -231,8 +231,26 @@ def _to_int(value: Any) -> int:
         return 0
 
 
+def normalize_platform(raw: Any, platform_map: dict[str, str]) -> str:
+    """把导入文件里的平台值归一到字典编码。
+
+    命中编码直接使用；命中中文名（如「校园墙」）转成对应编码；
+    未登记的自定义来源统一归入 `import`，避免中文名混入 platform_code 维度
+    导致按平台筛选失效、来源分布出现重复项。
+    """
+    value = str(raw or "").strip()
+    if not value:
+        return "import"
+    if value in platform_map:
+        return value
+    for code, name in platform_map.items():
+        if name == value:
+            return code
+    return "import"
+
+
 def build_rows(
-    rows: list[dict[str, Any]], mapping: dict[str, str], platform_codes: set[str]
+    rows: list[dict[str, Any]], mapping: dict[str, str], platform_map: dict[str, str]
 ) -> tuple[list[RawPost], list[RowError]]:
     """逐行转换为 RawPost，并收集行级错误（EDGE-004）。"""
     posts: list[RawPost] = []
@@ -266,10 +284,8 @@ def build_rows(
                 errors.append(RowError(index, "publish_time", "时间格式无法识别", publish_raw))
                 continue
 
-        platform_code = platform_raw or "import"
-        if platform_codes and platform_code not in platform_codes:
-            # 允许用中文名或自定义来源，未登记时统一归入导入来源并保留原值
-            platform_code = platform_raw or "import"
+        # platform_code 必须是字典编码（FR-011 按来源平台筛选、来源分布统计都依赖编码维度）
+        platform_code = normalize_platform(platform_raw, platform_map)
 
         posts.append(
             RawPost(
@@ -440,10 +456,12 @@ def ingest_batch(
 # ---------------------------------------------------------------- 任务编排
 
 
-def _load_platform_codes(db: Session) -> set[str]:
-    return set(
-        db.execute(select(YuqingSource.code).where(YuqingSource.deleted_at.is_(None))).scalars()
-    )
+def _load_platform_map(db: Session) -> dict[str, str]:
+    """平台编码 → 中文名映射，供导入归一化与权重查询使用。"""
+    rows = db.execute(
+        select(YuqingSource.code, YuqingSource.name).where(YuqingSource.deleted_at.is_(None))
+    ).all()
+    return {code: name for code, name in rows}
 
 
 def create_import_task(
@@ -475,7 +493,7 @@ def create_import_task(
     if len(rows) > settings.IMPORT_MAX_ROWS:
         raise E.file_too_large(f"数据行数 {len(rows)} 超过上限 {settings.IMPORT_MAX_ROWS}，请拆分后重传")
     mapping = resolve_field_map(headers, field_mapping)
-    posts, errors = build_rows(rows, mapping, _load_platform_codes(db))
+    posts, errors = build_rows(rows, mapping, _load_platform_map(db))
 
     if dry_run:
         task = CollectTask(
