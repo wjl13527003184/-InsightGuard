@@ -63,7 +63,7 @@
         <el-table-column prop="dept" label="部门" width="100" />
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusType(row.status)">{{ statusLabel(row.status) }}</el-tag>
+            <StatusTag :value="row.status" :dict="DISPATCH_STATUS" />
           </template>
         </el-table-column>
         <el-table-column label="创建时间" width="150">
@@ -145,6 +145,7 @@ import { dispatchApi } from '@/api'
 import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import StatCard from '@/components/StatCard.vue'
+import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
 import {
@@ -154,7 +155,7 @@ import {
   PAGE_LAYOUT_WITH_JUMPER,
   type FlowAction,
 } from '@/utils/constants'
-import { dictLabel, dictType, formatDateTime, riskColor, truncate } from '@/utils/format'
+import { dictLabel, formatDateTime, riskColor, truncate } from '@/utils/format'
 
 const userStore = useUserStore()
 
@@ -187,10 +188,6 @@ function canArchive(status: string): boolean {
 
 function statusLabel(code?: string): string {
   return dictLabel(DISPATCH_STATUS, code)
-}
-
-function statusType(code?: string): string {
-  return dictType(DISPATCH_STATUS, code)
 }
 
 const { rows, total, page, pageSize, loading, load: loadList, reload } = usePagedList({

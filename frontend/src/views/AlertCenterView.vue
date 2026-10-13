@@ -83,7 +83,7 @@
             </el-table-column>
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
-                <el-tag size="small" :type="statusType(row.status)">{{ ALERT_STATUS[row.status]?.label || row.status }}</el-tag>
+                <StatusTag :value="row.status" :dict="ALERT_STATUS" />
               </template>
             </el-table-column>
             <el-table-column label="通知渠道" min-width="170">
@@ -273,9 +273,7 @@
                 <el-table-column prop="target" label="目标" min-width="150" show-overflow-tooltip />
                 <el-table-column label="结果" width="100">
                   <template #default="{ row }">
-                    <el-tag size="small" :type="row.status === 'success' ? 'success' : 'danger'" effect="plain">
-                      {{ row.status === 'success' ? '成功' : '失败' }}
-                    </el-tag>
+                    <StatusTag :value="row.status" :dict="SEND_STATUS" effect="plain" />
                   </template>
                 </el-table-column>
                 <el-table-column label="模拟" width="90">
@@ -430,10 +428,11 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import { alertApi, systemApi } from '@/api'
 import PagerBar from '@/components/PagerBar.vue'
 import StatCard from '@/components/StatCard.vue'
+import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
-import { ALERT_LEVEL, ALERT_STATUS, CHANNEL_LABELS } from '@/utils/constants'
-import { dictType, formatDateTime, riskColor } from '@/utils/format'
+import { ALERT_LEVEL, ALERT_STATUS, CHANNEL_LABELS, SEND_STATUS } from '@/utils/constants'
+import { formatDateTime, riskColor } from '@/utils/format'
 
 const userStore = useUserStore()
 
@@ -496,10 +495,6 @@ const levelSummary = computed(() => {
   const byLevel = (overview.value.byLevel ?? {}) as Record<string, number>
   return `${byLevel.low ?? 0} / ${byLevel.mid ?? 0} / ${byLevel.high ?? 0}`
 })
-
-function statusType(status: string) {
-  return dictType(ALERT_STATUS, status)
-}
 
 /** 预警列表分页（复用页面既有的 `loading.list`，保持模板与其它面板的 loading 语义不变）。 */
 const {

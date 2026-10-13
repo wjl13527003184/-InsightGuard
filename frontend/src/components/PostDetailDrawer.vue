@@ -136,9 +136,7 @@
                 <el-table-column prop="dept" label="责任部门" width="100" />
                 <el-table-column label="状态" width="90">
                   <template #default="{ row }">
-                    <el-tag size="small" :type="DISPATCH_STATUS[row.status]?.type">
-                      {{ DISPATCH_STATUS[row.status]?.label || row.status }}
-                    </el-tag>
+                    <StatusTag :value="row.status" :dict="DISPATCH_STATUS" />
                   </template>
                 </el-table-column>
                 <el-table-column prop="remark" label="备注" show-overflow-tooltip />
@@ -258,6 +256,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { analysisApi, dispatchApi, postApi, systemApi } from '@/api'
 import PropagationGraph from '@/components/PropagationGraph.vue'
 import RiskTags from '@/components/RiskTags.vue'
+import StatusTag from '@/components/StatusTag.vue'
 import { useUserStore } from '@/stores/user'
 import { ALERT_LEVEL, ALERT_STATUS, CHANNEL_LABELS, DEPT_OPTIONS, DISPATCH_STATUS, PRIORITY_OPTIONS } from '@/utils/constants'
 import { formatDateTime } from '@/utils/format'

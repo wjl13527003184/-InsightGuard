@@ -60,9 +60,7 @@
         </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <el-tag size="small" :type="DISPATCH_STATUS[row.status]?.type || 'info'" effect="plain">
-              {{ DISPATCH_STATUS[row.status]?.label || row.status }}
-            </el-tag>
+            <StatusTag :value="row.status" :dict="DISPATCH_STATUS" effect="plain" />
           </template>
         </el-table-column>
         <el-table-column label="回复时间" width="150">
@@ -101,6 +99,7 @@ import { Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
 import { dispatchApi } from '@/api'
 import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
+import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { DEPT_OPTIONS, DISPATCH_STATUS } from '@/utils/constants'
 import { formatDateTime, riskColor } from '@/utils/format'

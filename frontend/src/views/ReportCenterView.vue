@@ -81,7 +81,7 @@
           <el-option v-for="item in types" :key="String(item.type)" :label="String(item.name)" :value="String(item.type)" />
         </el-select>
         <el-select v-model="filters.status" placeholder="任务状态" clearable style="width: 130px">
-          <el-option v-for="(label, code) in STATUS_LABELS" :key="code" :label="label" :value="code" />
+          <el-option v-for="(item, code) in REPORT_STATUS" :key="code" :label="item.label" :value="code" />
         </el-select>
         <el-switch v-model="filters.mine" active-text="仅看我的" @change="reloadTasks" />
         <el-button type="primary" :icon="Search" @click="reloadTasks">查询</el-button>
@@ -100,7 +100,7 @@
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag size="small" :type="statusType(row.status)">{{ STATUS_LABELS[row.status] || row.status }}</el-tag>
+              <StatusTag :value="row.status" :dict="REPORT_STATUS" />
             </template>
           </el-table-column>
           <el-table-column label="文件大小" width="100">
@@ -152,19 +152,13 @@ import { DocumentAdd, Refresh, Search } from '@element-plus/icons-vue'
 import { dashboardApi, reportApi } from '@/api'
 import PagerBar from '@/components/PagerBar.vue'
 import StatCard from '@/components/StatCard.vue'
+import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { useUserStore } from '@/stores/user'
-import { DIMENSION_OPTIONS } from '@/utils/constants'
+import { DIMENSION_OPTIONS, REPORT_STATUS } from '@/utils/constants'
 import { formatDateTime, formatFileSize } from '@/utils/format'
 
 const userStore = useUserStore()
-
-const STATUS_LABELS: Record<string, string> = {
-  queued: '排队中',
-  running: '生成中',
-  success: '已完成',
-  failed: '失败',
-}
 
 const RUNNING_STATUS = ['queued', 'running']
 
@@ -194,12 +188,7 @@ function typeLabel(code: string): string {
   return String(types.value.find((item) => item.type === code)?.name ?? code)
 }
 
-function statusType(status: string) {
-  if (status === 'success') return 'success'
-  if (status === 'failed') return 'danger'
-  if (status === 'running') return 'primary'
-  return 'warning'
-}
+
 
 function onTypeChange() {
   // 切换类型时按默认区间预填，减少手工操作

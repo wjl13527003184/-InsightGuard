@@ -74,9 +74,7 @@
           <el-table-column prop="target" label="目标" min-width="170" show-overflow-tooltip />
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 'success' ? 'success' : 'danger'">
-                {{ row.status === 'success' ? '成功' : '失败' }}
-              </el-tag>
+              <StatusTag :value="row.status" :dict="SEND_STATUS" />
             </template>
           </el-table-column>
           <el-table-column label="是否模拟" width="100">
@@ -99,8 +97,9 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
 import { alertApi, systemApi } from '@/api'
+import StatusTag from '@/components/StatusTag.vue'
 import { useUserStore } from '@/stores/user'
-import { CHANNEL_LABELS } from '@/utils/constants'
+import { CHANNEL_LABELS, SEND_STATUS } from '@/utils/constants'
 
 const userStore = useUserStore()
 const canEdit = computed(() => userStore.can('system:channel'))

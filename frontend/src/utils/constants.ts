@@ -96,6 +96,14 @@ export const DISPATCH_FLOW: Record<string, FlowAction[]> = {
 /** 允许归档的工单状态。 */
 export const ARCHIVABLE_STATUSES = ['replied', 'ignored', 'closed']
 
+/** 报表任务状态（原先硬编码在 `ReportCenterView.vue`，仅含 label 且另配一个 statusType 函数）。 */
+export const REPORT_STATUS: Record<string, { label: string; type: string }> = {
+  queued: { label: '排队中', type: 'warning' },
+  running: { label: '生成中', type: 'primary' },
+  success: { label: '已完成', type: 'success' },
+  failed: { label: '失败', type: 'danger' },
+}
+
 export const ALERT_LEVEL: Record<string, { label: string; color: string }> = {
   low: { label: '低档预警', color: '#E6A23C' },
   mid: { label: '中档预警', color: '#F56C6C' },
@@ -108,6 +116,12 @@ export const ALERT_STATUS: Record<string, { label: string; type: string }> = {
   acked: { label: '已确认', type: 'primary' },
   handled: { label: '已处理', type: 'success' },
   revoked: { label: '已撤回', type: 'info' },
+}
+
+/** 通知发送结果（`alert_send_log.status`）：原先两处各写一份三元表达式。 */
+export const SEND_STATUS: Record<string, { label: string; type: string }> = {
+  success: { label: '成功', type: 'success' },
+  failed: { label: '失败', type: 'danger' },
 }
 
 export const CHANNEL_LABELS: Record<string, string> = {
