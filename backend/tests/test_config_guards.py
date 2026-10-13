@@ -33,6 +33,30 @@ def test_alert_tiers_are_monotonic_and_cover_100():
     assert C.ALERT_TIER_HIGH_MIN <= 100
 
 
+def test_effective_conditions_covers_valid_data_scope():
+    """口径函数必须返回「未软删除 ∧ 非误报」，带时间窗时再叠加左闭右开两条。"""
+    from datetime import datetime
+
+    from app.services import stats
+
+    base = stats.effective_conditions()
+    assert len(base) == 2
+
+    windowed = stats.effective_conditions(datetime(2026, 1, 1), datetime(2026, 1, 2))
+    assert len(windowed) == 4
+
+    wide = stats.effective_conditions(include_false_positive=True)
+    assert len(wide) == 1
+
+
+def test_post_service_reexports_same_condition_builders():
+    """回归护栏：口径实现只有一份，post_service 的导出必须是同一函数对象。"""
+    from app.services import post_service, stats
+
+    assert post_service.effective_conditions is stats.effective_conditions
+    assert post_service.valid_conditions is stats.valid_conditions
+
+
 def test_negative_level_and_alert_tier_share_one_boundary_set():
     """回归护栏：负面等级与预警档必须共用同一组分界。
 

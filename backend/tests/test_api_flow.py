@@ -329,7 +329,11 @@ def test_alerts_list_and_notifications(client, admin_token):
     listing = client.get(f"{API}/alerts", headers=headers, params={"pageSize": 10}).json()["data"]
     if not listing["items"]:
         pytest.skip("当前没有预警记录，跳过通知记录校验")
-    alert = listing["items"][0]
+    # 必须挑一条尚未确认的记录：确认接口对重复确认返回 409，
+    # 若固定取 items[0]，第二次运行（或单独运行本用例）就会因数据状态而假失败。
+    alert = next((item for item in listing["items"] if item.get("status") in {"pending", "acking"}), None)
+    if alert is None:
+        pytest.skip("当前 10 条预警均已被确认，无可用的确认流程校验样本")
     notifications = client.get(f"{API}/alerts/{alert['id']}/notifications", headers=headers)
     assert notifications.status_code == 200
     channels = {item["channel"] for item in notifications.json()["data"]}
@@ -357,6 +361,18 @@ def test_dashboard_endpoints(client, admin_token):
     assert client.get(f"{API}/dashboard/kpi", headers=headers, params={"days": 7}).status_code == 200
     assert client.get(f"{API}/dashboard/platforms", headers=headers).status_code == 200
     assert client.get(f"{API}/dashboard/meta", headers=headers).status_code == 200
+
+
+def test_avg_risk_score_same_scope_in_dashboard_and_kpi(client, admin_token):
+    """AGENTS.md 硬性约束 #2（口径唯一）：同名指标「平均风险分」在看板与 KPI 必须同口径。
+
+    `emotion-index` 默认窗口为今日 [00:00, 次日 00:00)，与 `kpi?days=1` 的窗口完全一致；
+    只要两处对「未软删除 ∧ 非误报」的处理出现任何分歧，本断言就会失败。
+    """
+    headers = auth(admin_token)
+    emotion = client.get(f"{API}/dashboard/emotion-index", headers=headers).json()["data"]
+    kpi = client.get(f"{API}/dashboard/kpi", headers=headers, params={"days": 1}).json()["data"]
+    assert emotion["avgRiskScore"] == pytest.approx(kpi["averageRiskScore"], abs=0.01)
 
 
 def test_search_keyword_and_semantic(client, admin_token):
