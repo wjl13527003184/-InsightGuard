@@ -132,7 +132,6 @@
 </template>
 
 <script setup lang="ts">
-import type { EChartsCoreOption } from 'echarts/core'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
@@ -143,6 +142,14 @@ import ChartCard from '@/components/ChartCard.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import StatCard from '@/components/StatCard.vue'
+import {
+  gaugeOption as buildGaugeOption,
+  hbarOption,
+  pieOption,
+  toPairs,
+  trendStackOption,
+  type TrendSeries,
+} from '@/utils/chartOptions'
 import { ALERT_LEVEL, LEVEL_COLORS } from '@/utils/constants'
 import { formatNumber, riskColor, truncate } from '@/utils/format'
 
@@ -171,110 +178,25 @@ const cards = computed(() => data.value?.cards ?? {})
 const hotRanking = computed(() => (data.value?.hotRanking ?? []) as Record<string, any>[])
 const recentPosts = computed(() => (data.value?.recentPosts ?? []) as Record<string, any>[])
 
-const trendOption = computed<EChartsCoreOption | null>(() => {
-  if (!trend.value?.dates?.length) return null
-  return {
-    tooltip: { trigger: 'axis' },
-    legend: { data: (trend.value.series as { name: string }[]).map((item) => item.name), bottom: 0 },
-    grid: { left: 40, right: 20, top: 20, bottom: 46 },
-    xAxis: { type: 'category', data: trend.value.dates, axisLabel: { formatter: (value: string) => value.slice(5) } },
-    yAxis: { type: 'value', minInterval: 1 },
-    series: [
-      ...(trend.value.series as { name: string; data: number[] }[]).map((item) => ({
-        name: item.name,
-        type: 'line',
-        smooth: true,
-        symbolSize: 5,
-        stack: 'total',
-        areaStyle: { opacity: 0.16 },
-        itemStyle: { color: LEVEL_COLORS[item.name] || '#2b6cb0' },
-        data: item.data,
-      })),
-      {
-        name: '合计',
-        type: 'line',
-        smooth: true,
-        symbolSize: 0,
-        lineStyle: { type: 'dashed', width: 1.5, color: '#606266' },
-        itemStyle: { color: '#606266' },
-        data: trend.value.totals as number[],
-      },
-    ],
-  }
-})
+const trendOption = computed(() =>
+  trendStackOption(
+    (trend.value?.dates ?? []) as string[],
+    (trend.value?.series ?? []) as TrendSeries[],
+    (trend.value?.totals ?? []) as number[],
+  ),
+)
 
-const gaugeOption = computed<EChartsCoreOption | null>(() => {
+const gaugeOption = computed(() => {
   const index = data.value?.emotionIndex
   if (!index) return null
-  return {
-    series: [
-      {
-        type: 'gauge',
-        startAngle: 200,
-        endAngle: -20,
-        min: 0,
-        max: 100,
-        progress: { show: true, width: 16 },
-        axisLine: { lineStyle: { width: 16 } },
-        pointer: { width: 5 },
-        axisTick: { show: false },
-        splitLine: { length: 12 },
-        axisLabel: { distance: 18, fontSize: 10 },
-        detail: {
-          valueAnimation: true,
-          fontSize: 22,
-          offsetCenter: [0, '62%'],
-          formatter: (value: number) => `${value}%`,
-        },
-        data: [{ value: index.negativeRatio ?? 0, name: '负面占比' }],
-      },
-    ],
-  }
+  return buildGaugeOption(Number(index.negativeRatio ?? 0))
 })
 
-const levelOption = computed<EChartsCoreOption | null>(() => {
-  const rows = data.value?.levelDistribution as { name: string; value: number }[] | undefined
-  if (!rows?.length) return null
-  return {
-    tooltip: { trigger: 'item', formatter: '{b}: {c} 条 ({d}%)' },
-    legend: { bottom: 0 },
-    series: [
-      {
-        type: 'pie',
-        radius: ['42%', '68%'],
-        center: ['50%', '44%'],
-        itemStyle: { borderColor: 'transparent', borderWidth: 2 },
-        label: { formatter: '{b}\n{d}%', fontSize: 11 },
-        data: rows.map((item) => ({
-          name: item.name,
-          value: item.value,
-          itemStyle: { color: LEVEL_COLORS[item.name] || '#909399' },
-        })),
-      },
-    ],
-  }
-})
+const levelOption = computed(() =>
+  pieOption(toPairs(data.value?.levelDistribution), LEVEL_COLORS),
+)
 
-const platformOption = computed<EChartsCoreOption | null>(() => {
-  const rows = data.value?.platformDistribution as { name: string; value: number }[] | undefined
-  if (!rows?.length) return null
-  const sorted = [...rows].sort((a, b) => a.value - b.value)
-  return {
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    grid: { left: 70, right: 24, top: 12, bottom: 24 },
-    xAxis: { type: 'value', minInterval: 1 },
-    yAxis: { type: 'category', data: sorted.map((item) => item.name) },
-    series: [
-      {
-        type: 'bar',
-        barWidth: 12,
-        itemStyle: { borderRadius: [0, 6, 6, 0], color: '#2b6cb0' },
-        data: sorted.map((item) => item.value),
-        label: { show: true, position: 'right', fontSize: 11 },
-      },
-    ],
-  }
-})
+const platformOption = computed(() => hbarOption(toPairs(data.value?.platformDistribution), '#2b6cb0'))
 
 async function loadAll() {
   loading.overview = true

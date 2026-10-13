@@ -160,7 +160,6 @@
 </template>
 
 <script setup lang="ts">
-import type { EChartsCoreOption } from 'echarts/core'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
@@ -170,13 +169,9 @@ import ChartCard from '@/components/ChartCard.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import StatCard from '@/components/StatCard.vue'
+import { hbarOption, pieOption, toPairs, type Pair } from '@/utils/chartOptions'
 import { EMOTION_COLORS, LEVEL_COLORS, SENSE_LEVELS } from '@/utils/constants'
 import { formatDateTime, formatNumber, truncate } from '@/utils/format'
-
-interface Pair {
-  name: string
-  value: number
-}
 
 const filters = reactive<{ days: number; subjectId: number | null }>({ days: 7, subjectId: null })
 const loading = reactive({ status: false, overview: false, embedding: false })
@@ -212,23 +207,6 @@ const senseLevelLabel = computed(() => {
   return SENSE_LEVELS.find((item) => item.value === level)?.label.split('（')[0] ?? '-'
 })
 
-function toPairs(raw: unknown): Pair[] {
-  if (!raw) return []
-  if (Array.isArray(raw)) {
-    return (raw as Record<string, any>[]).map((item) => ({
-      name: String(item?.name ?? item?.platformCode ?? item?.label ?? ''),
-      value: Number(item?.value ?? item?.count ?? 0),
-    }))
-  }
-  if (typeof raw === 'object') {
-    return Object.entries(raw as Record<string, unknown>).map(([key, value]) => ({
-      name: key,
-      value: Number(value ?? 0),
-    }))
-  }
-  return []
-}
-
 function parseKeywords(raw: unknown): string[] {
   if (!raw) return []
   if (Array.isArray(raw)) return raw.map((item) => String(item)).filter(Boolean)
@@ -260,54 +238,10 @@ const coveragePercent = computed(() => {
   return Math.max(0, Math.min(100, Math.round(raw)))
 })
 
-function barOption(rows: Pair[], color: string): EChartsCoreOption | null {
-  if (!rows.length) return null
-  const sorted = [...rows].sort((a, b) => a.value - b.value)
-  return {
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    grid: { left: 80, right: 30, top: 12, bottom: 24 },
-    xAxis: { type: 'value', minInterval: 1 },
-    yAxis: { type: 'category', data: sorted.map((item) => item.name) },
-    series: [
-      {
-        type: 'bar',
-        barWidth: 12,
-        itemStyle: { borderRadius: [0, 6, 6, 0], color },
-        data: sorted.map((item) => item.value),
-        label: { show: true, position: 'right', fontSize: 11 },
-      },
-    ],
-  }
-}
-
-function pieOption(rows: Pair[], colors: Record<string, string>): EChartsCoreOption | null {
-  if (!rows.length) return null
-  return {
-    tooltip: { trigger: 'item', formatter: '{b}: {c} 条 ({d}%)' },
-    legend: { bottom: 0 },
-    series: [
-      {
-        type: 'pie',
-        radius: ['42%', '68%'],
-        center: ['50%', '44%'],
-        itemStyle: { borderColor: 'transparent', borderWidth: 2 },
-        label: { formatter: '{b}\n{d}%', fontSize: 11 },
-        data: rows.map((item) => ({
-          name: item.name,
-          value: item.value,
-          itemStyle: { color: colors[item.name] || '#909399' },
-        })),
-      },
-    ],
-  }
-}
-
 const levelOption = computed(() => pieOption(toPairs(overview.value?.levelDistribution), LEVEL_COLORS))
 const emotionOption = computed(() => pieOption(emotionDistribution.value, EMOTION_COLORS))
-const platformOption = computed(() =>
-  barOption(toPairs(overview.value?.platformOverview).map((item) => ({ name: item.name, value: item.value })), '#2b6cb0'),
-)
-const trendOption = computed(() => barOption(toPairs(overview.value?.trendDistribution), '#E6A23C'))
+const platformOption = computed(() => hbarOption(toPairs(overview.value?.platformOverview), '#2b6cb0'))
+const trendOption = computed(() => hbarOption(toPairs(overview.value?.trendDistribution), '#E6A23C'))
 
 const clusterDetailKeywords = computed(() => parseKeywords(clusterDetailData.value?.keywords))
 const clusterSamples = computed<Record<string, any>[]>(() => (clusterDetailData.value?.samples ?? []) as Record<string, any>[])
