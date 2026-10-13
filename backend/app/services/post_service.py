@@ -15,6 +15,7 @@ from app.core import errors as E
 from app.core.config import settings
 from app.core.deps import CurrentUser
 from app.core.logging import get_logger
+from app.core.security import mask_text
 from app.core.timeutil import now
 from app.models.alert import AlertRecord, AlertSendLog, DispatchOrder
 from app.models.keyword import MonitorSubject
@@ -306,7 +307,7 @@ def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
         logs_by_alert.setdefault(log.alert_id, []).append(
             {
                 "channel": log.channel,
-                "target": log.target,
+                "target": mask_text(log.target or ""),
                 "status": log.status,
                 "isSimulated": bool(log.is_simulated),
                 "createdAt": log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else None,

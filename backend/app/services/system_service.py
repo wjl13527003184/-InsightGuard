@@ -12,7 +12,13 @@ from sqlalchemy.orm import Session
 
 from app.core import errors as E
 from app.core.deps import CurrentUser
-from app.core.security import hash_password, mask_dict, password_strength_error
+from app.core.security import (
+    hash_password,
+    is_masked,
+    mask_dict,
+    mask_partial_fields,
+    password_strength_error,
+)
 from app.core.timeutil import now
 from app.models.system import (
     SysConfig,
@@ -33,7 +39,7 @@ SUPER_ROLE_CODE = "super_admin"
 
 
 def _user_to_dict(user: SysUser) -> dict[str, Any]:
-    return {
+    return mask_partial_fields({
         "id": user.id,
         "username": user.username,
         "nickname": user.nickname,
@@ -52,7 +58,7 @@ def _user_to_dict(user: SysUser) -> dict[str, Any]:
         "remark": user.remark,
         "version": user.version,
         "createdAt": user.created_at.strftime("%Y-%m-%d %H:%M:%S") if user.created_at else None,
-    }
+    })
 
 
 def list_users(
@@ -142,6 +148,9 @@ def update_user(db: Session, user_id: int, payload: dict[str, Any], operator: Cu
         user.nickname = payload["nickname"] or user.username
     for field in ("email", "phone", "dept", "remark"):
         if field in payload:
+            # 列表接口返回的是脱敏值，编辑表单回填后原样提交会覆盖真实数据，这里直接忽略
+            if field in ("email", "phone") and is_masked(payload[field]):
+                continue
             setattr(user, field, payload[field])
 
     if "status" in payload:

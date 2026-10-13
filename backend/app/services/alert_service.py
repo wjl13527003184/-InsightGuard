@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.core import errors as E
 from app.core.logging import get_logger
+from app.core.security import is_masked, mask_partial_fields, mask_text
 from app.core.timeutil import now, today
 from app.models.alert import AlertRecord, AlertRule, AlertSendLog, DutyRoster
 from app.models.post import YuqingAnalysis, YuqingPost
@@ -216,7 +217,7 @@ def list_duty(db: Session, *, start=None, end=None, include_backup: bool = True)
         for row in db.execute(select(SysUser)).scalars()
     }
     return [
-        {
+        mask_partial_fields({
             "id": row.id,
             "dutyDate": row.duty_date.strftime("%Y-%m-%d"),
             "weekday": row.weekday,
@@ -229,7 +230,7 @@ def list_duty(db: Session, *, start=None, end=None, include_backup: bool = True)
             "isHoliday": bool(row.is_holiday),
             "isBackup": bool(row.is_backup),
             "version": row.version,
-        }
+        })
         for row in rows
     ]
 
@@ -283,7 +284,9 @@ def upsert_duty(db: Session, payload: dict[str, Any]) -> DutyRoster:
     row.start_time = start
     row.end_time = end
     row.user_id = user.id
-    row.phone = payload.get("phone") or user.phone
+    # 值班表接口返回的是脱敏号码，表单回填后提交会带来掩码值，此时回落到用户真实手机号
+    submitted_phone = payload.get("phone")
+    row.phone = user.phone if is_masked(submitted_phone) else (submitted_phone or user.phone)
     row.dept = payload.get("dept") or user.dept
     row.is_holiday = 1 if payload.get("isHoliday") else 0
     row.is_backup = 1 if payload.get("isBackup") else 0
@@ -643,7 +646,7 @@ def list_notifications(db: Session, alert_id: int) -> list[dict[str, Any]]:
             "id": row.id,
             "channel": row.channel,
             "channelName": CHANNEL_NAMES.get(row.channel, row.channel),
-            "target": row.target,
+            "target": mask_text(row.target or ""),
             "payload": row.payload,
             "status": row.status,
             "errorMsg": row.error_msg,

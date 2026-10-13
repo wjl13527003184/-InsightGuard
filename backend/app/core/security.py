@@ -141,6 +141,33 @@ def mask_dict(data: Any, *, deep: bool = True) -> Any:
     return data
 
 
+def mask_partial_fields(data: dict[str, Any]) -> dict[str, Any]:
+    """只对手机号 / 邮箱等「部分脱敏字段」做掩码，其余字段原样返回。
+
+    用于接口响应边界（NFR-008 / EDGE-025）：不能直接用 `mask_dict`，
+    否则昵称、备注等自由文本也会被改写。
+    """
+    masked = dict(data)
+    for key in PARTIAL_MASK_FIELDS:
+        value = masked.get(key)
+        if isinstance(value, str) and value:
+            masked[key] = mask_phone(value) if key in {"phone", "mobile"} else mask_email(value)
+    return masked
+
+
+def mask_partial_fields_list(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [mask_partial_fields(row) for row in rows]
+
+
+def is_masked(value: Any) -> bool:
+    """判断入参是否已是脱敏占位值（含 `*`）。
+
+    写接口用它拒绝把脱敏值回写数据库：前端列表展示的是掩码手机号，
+    编辑表单回填后再提交会把 `138****0000` 存进库里。
+    """
+    return isinstance(value, str) and "*" in value
+
+
 # ---------------------------------------------------------------- 密钥加密存储
 
 _fernet = Fernet(base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode()).digest()))

@@ -12,7 +12,7 @@
     <el-tag v-if="spreadTrend" size="small" :type="trendType as never" effect="light">
       {{ spreadTrend }}
     </el-tag>
-    <el-tag v-if="dispatchStatus" size="small" :type="statusType as never" effect="plain">
+    <el-tag v-if="showDispatchTag" size="small" :type="statusType as never" effect="plain">
       {{ statusLabel }}
     </el-tag>
     <el-tag v-if="isFalsePositive" size="small" type="info" effect="light">误报</el-tag>
@@ -52,6 +52,11 @@ const emotionColor = computed(() => EMOTION_COLORS[props.emotionLevel || ''] || 
 const trendType = computed(() => TREND_LABELS[props.spreadTrend || ''] || 'info')
 const statusType = computed(() => DISPATCH_STATUS[props.dispatchStatus || '']?.type || 'info')
 const statusLabel = computed(() => DISPATCH_STATUS[props.dispatchStatus || '']?.label || props.dispatchStatus)
+// 已归档的舆情 dispatchStatus 也是 archived，与下面的归档标签指同一事实，
+// 同时渲染会出现两个一模一样的「已归档」，故此处让位给归档标签
+const showDispatchTag = computed(
+  () => Boolean(props.dispatchStatus) && !(props.isArchived && props.dispatchStatus === 'archived'),
+)
 </script>
 
 <style scoped>

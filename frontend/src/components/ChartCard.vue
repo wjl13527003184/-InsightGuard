@@ -21,7 +21,7 @@
 
 <script setup lang="ts">
 import type { EChartsCoreOption } from 'echarts/core'
-import { computed, ref, toRef } from 'vue'
+import { computed } from 'vue'
 
 import { useEcharts } from '@/composables/useEcharts'
 
@@ -43,7 +43,7 @@ const props = withDefaults(
 )
 
 const optionRef = computed<EChartsCoreOption>(() => props.option || {})
-const { chartRef } = useEcharts(toRef(optionRef, 'value') as never, props.height)
+const { chartRef } = useEcharts(optionRef, props.height)
 const empty = computed(() => !props.option)
 
 defineExpose({ chartRef })

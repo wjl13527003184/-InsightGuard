@@ -5,6 +5,8 @@ import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import * as ElementPlusIcons from '@element-plus/icons-vue'
 
 import 'element-plus/dist/index.css'
+// 官方暗色变量（html.dark 下的 --el-* 调色板），修复深色模式下组件文字/底色不可读
+import 'element-plus/theme-chalk/dark/css-vars.css'
 import '@/styles/index.css'
 
 import App from '@/App.vue'

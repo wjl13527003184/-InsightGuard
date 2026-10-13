@@ -44,7 +44,7 @@
         <el-table-column prop="orderNo" label="工单号" width="150" />
         <el-table-column label="舆情标题" min-width="200">
           <template #default="{ row }">
-            <el-link type="primary" :underline="false" @click="openPost(row.postId)">
+            <el-link type="primary" underline="never" @click="openPost(row.postId)">
               {{ row.postTitle || '-' }}
             </el-link>
           </template>

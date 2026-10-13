@@ -19,6 +19,7 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    mask_partial_fields,
     verify_password,
 )
 from app.core.timeutil import now
@@ -185,7 +186,7 @@ def build_menu(db: Session, user: CurrentUser) -> list[dict[str, Any]]:
 
 def me(db: Session, user: CurrentUser) -> dict[str, Any]:
     row = db.get(SysUser, user.id)
-    return {
+    return mask_partial_fields({
         "id": user.id,
         "username": user.username,
         "nickname": user.nickname,
@@ -196,7 +197,7 @@ def me(db: Session, user: CurrentUser) -> dict[str, Any]:
         "permissions": sorted(user.permissions),
         "lastLoginAt": row.last_login_at.strftime("%Y-%m-%d %H:%M:%S") if row and row.last_login_at else None,
         "menu": build_menu(db, user),
-    }
+    })
 
 
 def resolve(token: str, db: Session) -> CurrentUser:

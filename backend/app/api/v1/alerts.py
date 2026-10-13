@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import CurrentUser, require_permission
 from app.core.response import ok, page as page_payload
+from app.core.security import mask_partial_fields, mask_text
 from app.core.timeutil import day_range, parse_datetime, today
 from app.db.session import get_db
 from app.services import alert_service, audit, config_service
@@ -125,7 +126,7 @@ def overview(
     start, end = day_range(days)
     return ok({
         **alert_service.alert_overview(db, start, end),
-        "currentDuty": alert_service.resolve_duty(db),
+        "currentDuty": mask_partial_fields(alert_service.resolve_duty(db)),
         "silenceMinutes": int(config_service.get_value(db, "alert_silence_minutes", 30) or 30),
     })
 
@@ -141,7 +142,7 @@ def list_duty(
     start = today()
     return ok({
         "items": alert_service.list_duty(db, start=start, end=start + timedelta(days=days - 1)),
-        "current": alert_service.resolve_duty(db),
+        "current": mask_partial_fields(alert_service.resolve_duty(db)),
     })
 
 
@@ -237,7 +238,7 @@ def test_notify(
     return ok([
         {
             "channel": log.channel,
-            "target": log.target,
+            "target": mask_text(log.target or ""),
             "status": log.status,
             "isSimulated": bool(log.is_simulated),
             "errorMsg": log.error_msg,

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.core import errors as E
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.core.timeutil import day_start, now, today
+from app.core.timeutil import day_start, now, parse_datetime, today
 from app.models.alert import AlertRecord, DispatchOrder
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingPost
@@ -36,6 +36,22 @@ PDF_FONT_CANDIDATES = ("NotoSansSC-Regular.ttf", "SourceHanSansSC-Regular.otf", 
 
 
 # ---------------------------------------------------------------- 任务
+
+
+def _json_safe(value: Any) -> Any:
+    """把 `dim_filter` 里的 datetime 等非 JSON 原生类型转成字符串。
+
+    `dim_filter` 写入 `report_task.dim_filter`（JSON 列）时会被 json.dumps，
+    直接放 datetime 会抛 `TypeError: Object of type datetime is not JSON serializable`，
+    整个导出/报表接口返回 500（EDGE-030）；读取时由 `load_posts` 再还原成 datetime。
+    """
+    if isinstance(value, datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(value, dict):
+        return {key: _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
 
 
 def create_task(
@@ -75,7 +91,7 @@ def create_task(
         range_start=range_start,
         range_end=range_end,
         dimensions=",".join(dimensions or []) or "time,platform,level,emotion,dispatch",
-        dim_filter={**(dim_filter or {}), "postFilters": post_filters or {}},
+        dim_filter=_json_safe({**(dim_filter or {}), "postFilters": post_filters or {}}),
         file_format=file_format,
         status="queued",
         created_by=created_by,
@@ -193,6 +209,14 @@ def collect_data(db: Session, task: ReportTask) -> dict[str, Any]:
 def load_posts(db: Session, task: ReportTask) -> list[dict[str, Any]]:
     """报表内附带的舆情明细列表（默认按风险分倒序取前 500 条）。"""
     post_filters = dict((task.dim_filter or {}).get("postFilters") or {})
+    # 入库时为写 JSON 列把时间转成了字符串，这里还原成 datetime 再交给 build_query
+    for key in ("startTime", "endTime", "publishStart", "publishEnd"):
+        if post_filters.get(key):
+            parsed = parse_datetime(post_filters[key])
+            if parsed is None:
+                post_filters.pop(key)
+            else:
+                post_filters[key] = parsed
     post_filters.setdefault("startTime", task.range_start)
     post_filters.setdefault("endTime", task.range_end)
     limit = int((task.dim_filter or {}).get("postLimit", 500))
@@ -390,12 +414,13 @@ def render_excel(path, payload: dict[str, Any]) -> None:
     workbook = Workbook(write_only=True)
     for name, rows in sheets.items():
         sheet = workbook.create_sheet(title=name[:31])
-        for row in rows:
+        # write_only 模式的 Worksheet 不提供 max_row，需自行按序号判断表头行
+        for index, row in enumerate(rows):
             cells = []
             for value in row:
                 cell = WriteOnlyCell(sheet, value=value)
                 cell.alignment = Alignment(vertical="center", wrap_text=name == "舆情明细" and len(str(value)) > 30)
-                if sheet.max_row == 0:
+                if index == 0:
                     cell.font = Font(bold=True)
                 cells.append(cell)
             sheet.append(cells)

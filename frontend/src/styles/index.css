@@ -204,6 +204,16 @@ html.dark .el-descriptions__label {
   color: var(--yq-text-weak);
 }
 
+/* 侧栏菜单文字色取自 --el-menu-text-color，默认仍是亮色主题的 #303133，
+   在深色底上几乎不可见（对比度 ≈1.25:1），这里显式改为深色主题的文本色 */
+html.dark .el-menu {
+  --el-menu-bg-color: var(--yq-panel);
+  --el-menu-text-color: var(--yq-text);
+  --el-menu-active-color: var(--yq-primary);
+  --el-menu-hover-text-color: var(--yq-primary);
+  --el-menu-hover-bg-color: #23262d;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
