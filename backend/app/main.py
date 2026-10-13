@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect
 
 from app.core import errors as E
-from app.core.config import BACKEND_DIR, settings
+from app.core.config import BACKEND_DIR, settings, validate_runtime_config
 from app.core.logging import get_logger, setup_logging, trace_id_ctx
 from app.core.response import fail
 from app.db.session import check_database, engine
@@ -46,6 +46,7 @@ def _verify_schema() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging("DEBUG" if settings.DEBUG else "INFO")
+    validate_runtime_config()
     logger.info(
         "服务启动",
         extra={
@@ -85,8 +86,8 @@ async def lifespan(app: FastAPI):
             from app.tasks.scheduler import stop_scheduler
 
             stop_scheduler()
-        except Exception:  # pragma: no cover
-            pass
+        except Exception as exc:  # pragma: no cover - 关闭失败不应阻断进程退出，但必须留痕
+            logger.warning("调度器停止失败", extra={"error": str(exc)}, exc_info=True)
     logger.info("服务停止")
 
 

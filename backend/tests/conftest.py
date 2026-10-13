@@ -18,9 +18,11 @@ except (AttributeError, ValueError):  # pragma: no cover
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.core.config import settings  # noqa: E402
 from app.main import app  # noqa: E402
 
-DEFAULT_PASSWORD = "admin123"
+# 与 scripts/init_db.py 共用同一处配置定义，避免口令在源码中多处重复
+DEFAULT_PASSWORD = settings.DEMO_SEED_PASSWORD
 
 
 @pytest.fixture(scope="session")

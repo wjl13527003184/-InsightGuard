@@ -25,9 +25,9 @@
         </el-form-item>
       </el-form>
 
-      <el-alert type="info" :closable="false" show-icon class="login-tip">
+      <el-alert v-if="showDemoTip" type="info" :closable="false" show-icon class="login-tip">
         <template #title>
-          <div class="tip-title">演示账号（密码均为 admin123）</div>
+          <div class="tip-title">演示账号（仅开发环境显示，口令见 frontend/.env.development）</div>
           <div class="tip-list" @click="fill">
             <el-link type="primary" @click="quick('admin')">admin（超级管理员）</el-link>
             <el-link type="primary" @click="quick('analyst')">analyst（分析员）</el-link>
@@ -55,7 +55,16 @@ const appStore = useAppStore()
 
 const formRef = ref<FormInstance>()
 const loading = ref(false)
-const form = reactive({ username: 'admin', password: 'admin123' })
+// 不在源码中保留任何口令字面量：默认留空，由用户输入或开发期快捷登录填充
+const form = reactive({ username: '', password: '' })
+
+/**
+ * 演示账号入口仅在开发构建中渲染（生产构建 `import.meta.env.DEV` 为 false，
+ * 该分支连同口令一同被摇树移除，不会进入产物）。
+ */
+const showDemoTip = import.meta.env.DEV
+/** 开发期演示口令取自 frontend/.env.development 的 VITE_DEMO_PASSWORD。 */
+const demoPassword = String(import.meta.env.VITE_DEMO_PASSWORD ?? '')
 
 const rules: FormRules = {
   username: [{ required: true, message: '请输入登录账号', trigger: 'blur' }],
@@ -64,7 +73,7 @@ const rules: FormRules = {
 
 function quick(username: string) {
   form.username = username
-  form.password = 'admin123'
+  form.password = demoPassword
 }
 
 function fill() {

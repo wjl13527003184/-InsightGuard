@@ -27,7 +27,7 @@ except (AttributeError, ValueError):  # pragma: no cover
 
 from sqlalchemy import create_engine, select, text  # noqa: E402
 
-from app.core.config import settings  # noqa: E402
+from app.core.config import settings, validate_runtime_config  # noqa: E402
 from app.core.logging import get_logger, setup_logging  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 from app.core.timeutil import now, today  # noqa: E402
@@ -53,7 +53,8 @@ from app.services import config_service  # noqa: E402
 
 logger = get_logger(__name__)
 
-DEFAULT_PASSWORD = "admin123"
+# 演示账号口令统一取自配置（backend/.env 的 DEMO_SEED_PASSWORD），避免口令散落在多处源码
+DEFAULT_PASSWORD = settings.DEMO_SEED_PASSWORD
 
 # ---------------------------------------------------------------- 权限树
 
@@ -611,7 +612,8 @@ def verify_password_login(db) -> None:
     if user and not verify_password(DEFAULT_PASSWORD, user.password_hash):
         user.password_hash = hash_password(DEFAULT_PASSWORD)
         db.flush()
-        logger.warning("已重置 admin 密码为默认值", extra={"password": DEFAULT_PASSWORD})
+        # 注意：口令不得进日志（AGENTS.md 硬性约束 #6），仅记录事件本身
+        logger.warning("已重置 admin 密码为配置中的演示值，请登录后立即修改")
 
 
 def main() -> None:
@@ -621,6 +623,7 @@ def main() -> None:
     args = parser.parse_args()
 
     setup_logging("INFO")
+    validate_runtime_config()
     create_database()
     create_tables(drop=args.drop)
 

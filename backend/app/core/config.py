@@ -10,10 +10,24 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.logging import get_logger
+
 # backend/ 目录（config.py -> core -> app -> backend）
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 # 项目根目录（backend 的上一级）
 PROJECT_DIR = BACKEND_DIR.parent
+
+logger = get_logger(__name__)
+
+#: 开发期占位 JWT 密钥。非 dev 环境仍使用该值时拒绝启动（AGENTS.md 硬性约束 #6）。
+#: 长度刻意保持 >= 32 字节，避免 PyJWT 抛 InsecureKeyLengthWarning 淹没真实告警。
+DEV_SECRET_KEY_PLACEHOLDER = "dev-only-insecure-placeholder-key-do-not-use-in-production"
+
+#: 视为弱口令的取值，非 dev 环境命中即拒绝启动。
+WEAK_PASSWORDS = frozenset({"", "123456", "password", "admin", "admin123", "root", "changeme"})
+
+#: 判定为「本地开发」的环境名，仅这些环境允许沿用默认口令与占位密钥。
+DEV_ENVS = frozenset({"dev", "local", "test"})
 
 
 class Settings(BaseSettings):
@@ -47,13 +61,19 @@ class Settings(BaseSettings):
     DB_POOL_RECYCLE: int = 3600
 
     # ---------- JWT 与账号策略 ----------
-    SECRET_KEY: str = "change-me-in-production-yuqingfenxi-2026"
+    # 开发期占位密钥：非 dev 环境仍为该值时启动会被拒绝（见 validate_runtime_config）。
+    # 生产部署必须在 .env 中覆盖为 32 位以上随机串。
+    SECRET_KEY: str = DEV_SECRET_KEY_PLACEHOLDER
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080
     LOGIN_MAX_FAIL: int = 5
     LOGIN_LOCK_MINUTES: int = 15
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 10
+
+    # 演示/测试数据初始化口令：`scripts/init_db.py` 播种账号与 `tests/conftest.py` 登录
+    # 共用此一处定义。部署前必须在 .env 覆盖；非 dev 环境为弱口令时拒绝启动。
+    DEMO_SEED_PASSWORD: str = "admin123"
 
     # ---------- 导入 / 导出 ----------
     IMPORT_MAX_FILE_MB: int = 20
@@ -144,3 +164,42 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+def validate_runtime_config() -> None:
+    """启动期配置自检（AGENTS.md 硬性约束 #6：密钥与口令不得明文兜底）。
+
+    - dev / local / test：只打印告警，保证本地一键启动；
+    - 其他环境：占位密钥或弱口令直接抛 `RuntimeError`，拒绝启动（fail-fast），
+      避免「忘记配置 .env 却照常上线」导致 JWT 可被离线伪造。
+
+    由 `app/main.py` 的 lifespan 与运维脚本在启动时调用。
+    """
+    is_dev = settings.APP_ENV.strip().lower() in DEV_ENVS
+    problems: list[str] = []
+
+    secret = settings.SECRET_KEY.strip()
+    if secret == DEV_SECRET_KEY_PLACEHOLDER:
+        problems.append("SECRET_KEY 仍为开发期占位值")
+    elif len(secret) < 32:
+        problems.append("SECRET_KEY 长度不足 32 位")
+
+    if settings.DB_PASSWORD.strip() in WEAK_PASSWORDS:
+        problems.append("DB_PASSWORD 为弱口令")
+    if settings.DEMO_SEED_PASSWORD.strip() in WEAK_PASSWORDS:
+        problems.append("DEMO_SEED_PASSWORD 为弱口令")
+
+    if not problems:
+        return
+    detail = "；".join(problems)
+    if is_dev:
+        logger.warning(
+            f"配置自检告警（{detail}）；当前 APP_ENV={settings.APP_ENV}，仅允许本地开发使用，"
+            "部署前请在 backend/.env 覆盖",
+            extra={"config_problems": len(problems)},
+        )
+        return
+    raise RuntimeError(
+        f"配置自检未通过，拒绝启动：{detail}（APP_ENV={settings.APP_ENV}）。"
+        "请在 backend/.env 配置强密钥与强口令后重试。"
+    )
