@@ -14,6 +14,13 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from app.core.constants import (
+    NEGATIVE_LEVEL_MIN_COMPLAINT,
+    NEGATIVE_LEVEL_MIN_CRISIS,
+    POLARITY_NEGATIVE_MIN,
+    SPREAD_TREND_EXPLODING_MIN,
+    SPREAD_TREND_SPREADING_MIN,
+)
 from app.services.matcher import MatchOutcome, split_sentences
 
 # ---------------------------------------------------------------- 词典
@@ -116,9 +123,9 @@ def compute_spread(signal: PostSignal) -> tuple[float, str]:
     weighted = raw * max(0.1, signal.platform_weight)
     # 以 1000 为“高热度”参考点做对数压缩
     score = clamp(100.0 * math.log10(weighted + 1) / math.log10(1001), 0, 100)
-    if score >= 70:
+    if score >= SPREAD_TREND_EXPLODING_MIN:
         trend = TREND_EXPLODING
-    elif score >= 40:
+    elif score >= SPREAD_TREND_SPREADING_MIN:
         trend = TREND_SPREADING
     elif score > 0:
         trend = TREND_FLAT
@@ -167,15 +174,15 @@ def score_post(signal: PostSignal, match: MatchOutcome | None = None) -> ScoreRe
     risk = clamp(dim_word + dim_emotion + dim_spread + dim_platform + dim_risk)
     risk_score = int(round(risk))
 
-    if risk_score >= 90:
+    if risk_score >= NEGATIVE_LEVEL_MIN_CRISIS:
         negative_level = LEVEL_CRISIS
-    elif risk_score >= 50:
+    elif risk_score >= NEGATIVE_LEVEL_MIN_COMPLAINT:
         negative_level = LEVEL_COMPLAINT
     else:
         negative_level = LEVEL_MINOR
 
     polarity_score = round(clamp(risk * 0.95 + min(5.0, matched_weight)), 2)
-    polarity = "neg" if risk_score >= 30 else ("neu" if risk_score > 0 else "neu")
+    polarity = "neg" if risk_score >= POLARITY_NEGATIVE_MIN else ("neu" if risk_score > 0 else "neu")
 
     summary_source = signal.content or signal.title
     negative_summary = extract_negative_summary(summary_source, matched_words or list(emotion_hits))
@@ -218,9 +225,9 @@ def resolve_alert_level(risk_score: int, rules: list[dict]) -> dict | None:
 
 
 def negative_level_of(risk_score: int) -> str:
-    if risk_score >= 90:
+    if risk_score >= NEGATIVE_LEVEL_MIN_CRISIS:
         return LEVEL_CRISIS
-    if risk_score >= 50:
+    if risk_score >= NEGATIVE_LEVEL_MIN_COMPLAINT:
         return LEVEL_COMPLAINT
     return LEVEL_MINOR
 

@@ -2,6 +2,8 @@ import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import 'dayjs/locale/zh-cn'
 
+import { RISK_COLOR_STOPS, RISK_COLOR_UNKNOWN } from '@/utils/constants'
+
 dayjs.extend(relativeTime)
 dayjs.locale('zh-cn')
 
@@ -57,9 +59,7 @@ export function toDateRange(days: number): [string, string] {
 }
 
 export function riskColor(score?: number | null): string {
-  if (score === null || score === undefined) return '#909399'
-  if (score >= 90) return '#C0302B'
-  if (score >= 70) return '#F56C6C'
-  if (score >= 50) return '#E6A23C'
-  return '#67C23A'
+  if (score === null || score === undefined) return RISK_COLOR_UNKNOWN
+  const stop = RISK_COLOR_STOPS.find((item) => score >= item.min)
+  return stop ? stop.color : RISK_COLOR_UNKNOWN
 }

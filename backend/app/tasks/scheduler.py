@@ -92,6 +92,7 @@ def _scan_alerts_for_recent() -> None:
     """对最近入库但尚无预警记录的高分舆情补发预警（防止导入时通道异常导致漏报）。"""
     from sqlalchemy import select
 
+    from app.core.constants import ALERT_TIER_LOW_MIN
     from app.models.alert import AlertRecord
     from app.models.post import YuqingAnalysis, YuqingPost
     from app.services import alert_service
@@ -104,7 +105,7 @@ def _scan_alerts_for_recent() -> None:
             .where(
                 YuqingPost.deleted_at.is_(None),
                 YuqingAnalysis.is_false_positive == 0,
-                YuqingAnalysis.risk_score >= 50,
+                YuqingAnalysis.risk_score >= ALERT_TIER_LOW_MIN,
                 AlertRecord.id.is_(None),
             )
             .order_by(YuqingPost.id.desc())

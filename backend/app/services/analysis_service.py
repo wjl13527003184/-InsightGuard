@@ -15,6 +15,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.constants import (
+    SUGGESTION_TIER_HIGH_MIN,
+    SUGGESTION_TIER_NORMAL_MIN,
+    SUGGESTION_TIER_URGENT_MIN,
+)
 from app.core.logging import get_logger
 from app.core.timeutil import now
 from app.models.post import YuqingAnalysis, YuqingPost
@@ -103,11 +108,11 @@ def _sanitize_llm_result(data: dict[str, Any], rule: ScoreResult) -> dict[str, A
 
 def rule_only_suggestion(rule: ScoreResult, dept: str | None) -> str:
     """LLM 不可用时的规则化处置建议模板（FR-022 降级）。"""
-    if rule.risk_score >= 90:
+    if rule.risk_score >= SUGGESTION_TIER_URGENT_MIN:
         action = "建议 30 分钟内升级至分管领导，同步发布官方说明并启动线下核查"
-    elif rule.risk_score >= 70:
+    elif rule.risk_score >= SUGGESTION_TIER_HIGH_MIN:
         action = "建议 2 小时内由责任部门核实，准备统一口径回应"
-    elif rule.risk_score >= 50:
+    elif rule.risk_score >= SUGGESTION_TIER_NORMAL_MIN:
         action = "建议当日跟进核实，视情况在评论区公开回应"
     else:
         action = "建议纳入日常观察，持续跟踪是否升温"

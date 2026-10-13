@@ -1,5 +1,26 @@
 /** 枚举字典与配色（与后端 sys_dict / 附录 12.3 保持一致）。 */
 
+/**
+ * 风险分负面等级分界（唯一口径，对应后端 `app/core/constants.py` 与规约附录 12.3）：
+ * 0–49 轻微抱怨 / 50–89 明显投诉 / 90–100 重大危机。
+ */
+export const RISK_LEVEL_MIN_COMPLAINT = 50
+export const RISK_LEVEL_MIN_CRISIS = 90
+
+/**
+ * 风险分色阶：仅用于分值的视觉渐变，**不参与等级判定**。
+ * 等级标签一律以接口返回的 `negativeLevel` 为准（70–89 与 50–69 同属「明显投诉」）。
+ */
+export const RISK_COLOR_STOPS: { min: number; color: string }[] = [
+  { min: RISK_LEVEL_MIN_CRISIS, color: '#C0302B' },
+  { min: 70, color: '#F56C6C' },
+  { min: RISK_LEVEL_MIN_COMPLAINT, color: '#E6A23C' },
+  { min: 0, color: '#67C23A' },
+]
+
+/** 风险分缺失时的兜底色。 */
+export const RISK_COLOR_UNKNOWN = '#909399'
+
 export const LEVEL_COLORS: Record<string, string> = {
   轻微抱怨: '#909399',
   明显投诉: '#E6A23C',

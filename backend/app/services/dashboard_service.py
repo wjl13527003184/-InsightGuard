@@ -15,6 +15,7 @@ from cachetools import TTLCache
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.constants import NEGATIVE_LEVEL_MIN_COMPLAINT, NEGATIVE_LEVEL_MIN_CRISIS
 from app.core.logging import get_logger
 from app.core.timeutil import day_start, day_range, now, today
 from app.models.alert import AlertRecord
@@ -92,7 +93,11 @@ def overview(
 
 
 def emotion_index(db: Session, start: datetime | None = None, end: datetime | None = None) -> dict[str, Any]:
-    """负面情绪指数：负面占比 + 平均风险分（FR-023）。"""
+    """负面情绪指数：负面占比 + 平均风险分（FR-023）。
+
+    `highRiskCount` / `level` 的分档口径统一引用附录 12.3：
+    「高风险」= 重大危机（≥90）；`level` 按平均风险分落入 重大危机 / 明显投诉 / 轻微抱怨。
+    """
     start = start or day_start(today())
     end = end or (start + timedelta(days=1))
     total = int(
@@ -135,7 +140,7 @@ def emotion_index(db: Session, start: datetime | None = None, end: datetime | No
             .where(
                 YuqingPost.deleted_at.is_(None),
                 YuqingAnalysis.is_false_positive == 0,
-                YuqingAnalysis.risk_score >= 70,
+                YuqingAnalysis.risk_score >= NEGATIVE_LEVEL_MIN_CRISIS,
                 YuqingPost.collect_time >= start,
                 YuqingPost.collect_time < end,
             )
@@ -147,7 +152,11 @@ def emotion_index(db: Session, start: datetime | None = None, end: datetime | No
         "negativeRatio": round(negative * 100 / total, 2) if total else 0.0,
         "avgRiskScore": round(float(avg_risk or 0), 2),
         "highRiskCount": high,
-        "level": "高" if (avg_risk or 0) >= 70 else ("中" if (avg_risk or 0) >= 50 else "低"),
+        "level": (
+            "高"
+            if (avg_risk or 0) >= NEGATIVE_LEVEL_MIN_CRISIS
+            else ("中" if (avg_risk or 0) >= NEGATIVE_LEVEL_MIN_COMPLAINT else "低")
+        ),
     }
 
 
