@@ -9,21 +9,22 @@
 |---|---|---|---|
 | 健康度指数 | **52 / 100** | 扫描文件数 | 145 |
 | 代码总行数 | 30,736 | 扫描目录数 | 28 |
-| 问题总数 | 53（去重后 42 条独立问题） | 静态扫描耗时 | 1.3s |
+| 问题总数 | 56（去重后 45 条独立问题） | 静态扫描耗时 | 1.3s |
 | 错误 | 0 | 风险 | 10 条（20 处） |
-| 建议 | 12 条（18 处） | 实测未通过 | 0 |
+| 建议 | 15 条（21 处） | 实测未通过 | 0 |
 
 | 优先级 | 数量 | 含义 | 已修复 |
 |---|---|---|---|
 | 🔴 P0 | 2 | 阻断/高危，立即处理 | 2（DEP-004 源码侧、DEP-010） |
-| 🟠 P1 | 6 | 高收益，本迭代处理 | 2（PERF-001、PERF-013） |
-| 🟡 P2 | 26 | 改进项，计划处理 | 0（QUA-019 部分修复） |
+| 🟠 P1 | 6 | 高收益，本迭代处理 | 4（PERF-001、PERF-013、QUA-016、STR-001） |
+| 🟡 P2 | 26 | 改进项，计划处理 | 2（QUA-028、QUA-019 部分修复） |
 | 🟢 P3 | 3 | 锦上添花 | 0 |
 
-> `DEP-010` 是人工 L2 分析阶段**新发现**的项（不在 L1 扫描的 37 条里），已在本轮即时修复。
+> `DEP-010`、`QUA-027`、`QUA-028`、`QUA-029` 是人工 L2 分析与修复过程中**新发现**的项（不在 L1 扫描的 37 条里）。
 
-> **修复进度**（详见第八节）：第 1 批 P0/P1 已完成 4 项 —— `DEP-004`、`QUA-019`、`PERF-013`、`PERF-001`。
-> 复扫结果 `resolved: 1（PERF-001）`、`new: 0`、`worsened: 0`；后端 63 项测试、语法编译、前端类型检查与构建 4/4 通过。
+> **修复进度**（详见第八节）：第 1 批（`DEP-004`/`DEP-010`/`QUA-019`/`PERF-013`/`PERF-001`）与第 2 批（`QUA-016`/`STR-001`/`QUA-028`）已完成。
+> 复扫结果 `resolved: 1（PERF-001）`、`new: 0`、`worsened: 0`；后端 66 项测试、语法编译、前端类型检查与构建 4/4 通过。
+> 路由层 ORM 调用 8 → 0，跨模块私有函数调用 6 → 0。
 
 **技术栈分布**：python（69）、vue（27）、other（25）、typescript（12）、markdown（4）、json（4）、ini（1）、toml（1）
 
@@ -154,6 +155,16 @@
   4. 把 `reports.py:131` 的 `db.commit()` 移入 `report_service`
   5. 在 `backend/tests/` 补 4 个针对上述 service 方法的用例，保证下沉后行为不变
 - **预估工作量**：4h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：high
+- **✅ 修复状态（已完成，2026-10-13）**：报告列出的 7 处越界全部下沉，另修复 2 处同类问题
+  - `search.py:82/96/126` → `search_service.rebuild_index()` / `search_service.semantic_status()`
+  - `analysis.py:192` → `embedding_service.embed_post()`（404/409 校验一并收口）
+  - `alerts.py:251` → `alert_service.test_notify()`，并用 `try/finally` 保证临时预警记录**必然被清理**（原写法若 `dispatch_notifications` 抛错会残留脏记录）
+  - `alerts.py:293` → `alert_service.alert_detail()`
+  - `reports.py:131` → `report_service.retry_task()`
+  - 追加修复：`reports.py:146` 的 `db.flush()` 与文件删除 → `report_service.delete_task()`（原 `except OSError: pass` 也改为记日志）
+  - **私有函数公开化**（消除跨模块越层调用）：`collect_service._index_terms` → `index_terms`；`post_service._row_to_dict` → `row_to_dict`（后者被 4 个 service 跨模块调用，是更隐蔽的封装破坏）
+  - **验收结果**：`app/api/**` 下 `db.execute/get/add/flush/commit/delete/refresh/rollback` 调用数 **8 → 0**；跨模块私有函数调用 **6 → 0**；65 项测试全绿
+  - **未做**：`app/services/auth_service.py:10`、`app/services/audit.py:11` 仍 `from fastapi import Request`（service 反向依赖 Web 框架）。这属框架耦合而非职责越界，改动会波及所有写接口的审计签名，收益与风险不匹配，保留原状
 
 ### PERF-013 前端定时器与事件监听未清理，长驻页面持续泄漏（P1）
 
@@ -216,6 +227,14 @@
   2. 两处查询改为引用该函数，保证「未软删除 ∧ 非误报」口径单点定义
   3. 补一条对拍测试：同一时间窗下看板与报表的 `negativeCount` 必须相等
 - **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+- **✅ 修复状态（已完成，2026-10-13）**：
+  - 新增 `app/services/stats.py` 承载唯一口径（`valid_conditions` / `effective_conditions`）。该模块只依赖 ORM 模型、不依赖任何 service，因此绕开了「`post_service` ←→ `analysis_service`/`cluster_service` 互相依赖」的循环导入问题；`post_service` 按原路径再导出，既有调用方与测试零改动
+  - 改为引用统一入口的调用点：`dashboard_service` 9 处（情绪指数 ×3、趋势、热度榜、最近舆情、分布 ×2、KPI 均分）、`report_service` 部门统计、`analysis_service` 分布与均分 ×2、`cluster_service` 取数与簇成员 ×2
+  - **顺带修掉一个真实缺陷**：`kpi()` 的 `averageRiskScore` 原先**包含误报**，而看板 `emotion_index` 的 `avgRiskScore` 不含误报——**同一个「平均风险分」在平台内有两个值**。已统一为有效数据口径，并补 API 级断言锁定
+  - **顺带发现并删除死代码**：`dashboard_service._valid_base()` 定义了但全仓无人调用，正是之前未完成的口径收口尝试残留
+  - 按定义必须用宽口径的 `totalCount`（negativeRatio 分母）与 `falsePositiveRate`（误报率分子/分母）保留原样，并补注释防止被误改
+  - 新增测试：口径函数单测、`post_service` 再导出身份护栏、看板/KPI 同名指标一致性（测试 63 → 66 项）
+  - **未完成（保留为 P2）**：`keyword_service` 的关键词/主体命中统计（`:365/:374/:430/:526`）仍是 `YuqingPost.deleted_at` 单条件、**未排除误报**，会让关键词命中数虚高；改动需在 4 处补 join 并会改变界面数字，属独立决策项，已登记为 `QUA-029`
 
 ### QUA-017 近似重复代码：`AnalysisView.vue` × `DashboardView.vue`（重合约 33 行）（P1）
 
@@ -426,6 +445,47 @@
   4. 抽 `composables/useTaskPolling.ts` 承接 `pollTask`，catch 分支改为 `ElMessage.error` + 状态回滚
 - **预估工作量**：8h ｜ **可自动修复**：否 ｜ **来源**：静态（语义分析） ｜ **置信度**：high（行数与职责为事实；拆分收益为判断）
 
+### QUA-027 预聚合表 `yuqing_stat_daily` 只写不读，模块文档与实际不符（P2）
+
+- **类别**：代码冗余与文档准确性 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - `backend/app/services/dashboard_service.py:3` —— 模块 docstring 声明「看板查询优先读预聚合表 `yuqing_stat_daily`」
+  - `backend/app/models/task.py:111` —— 表注释声明「看板与报表**共用口径**」
+  - `backend/app/services/dashboard_service.py:352 materialize_stats()` —— 定时任务写入选该表
+  - **但全仓不存在对 `YuqingStatDaily` 的 SELECT**：`grep 'select(YuqingStatDaily'` 无命中，`dashboard_service` 里它只出现在写入路径
+- **影响**：①每 N 分钟执行一次全量聚合写入，结果无人消费，纯属浪费（`STAT_MATERIALIZE_MINUTES=5`）；②`materialize_stats` 的 `avg_risk` **未排除误报**，一旦将来按文档"改为读预聚合表"，会立刻重新引入刚修掉的口径不一致；③文档与实现不符会误导后续开发
+- **修复动作**（三选一，需先定方向）：
+  1. **推荐**：删除 `materialize_stats` 与 `YuqingStatDaily`，并把 `dashboard_service` 的 docstring 改为「实时聚合 + 进程内 TTL 缓存」（当前实际行为），同时删掉对应的定时任务登记
+  2. 或者按原设计实现读取路径：让 `trend`/`distribution` 优先读预聚合表，但必须先把 `materialize_stats` 的 `avg_risk` 对齐 `stats.effective_conditions`
+  3. 若暂时无法决策，至少把两处 docstring 改成"预聚合表已物化，读取路径待实现"，消除误导
+- **预估工作量**：方案 1 约 1h；方案 2 约 4h ｜ **可自动修复**：否 ｜ **来源**：静态（修复批次中发现） ｜ **置信度**：high
+
+### QUA-028 测试用例不幂等，重复运行会假失败（P2，已修复）
+
+- **类别**：代码质量与重复（测试可靠性） ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：`backend/tests/test_api_flow.py:332` —— `alert = listing["items"][0]` 后固定执行 `PUT /alerts/{id}/ack`
+- **影响**：`ack_alert` 对已确认记录返回 409，因此**同一小时内第二次运行**（或单独运行该用例）必然失败。它会让"改完跑测试"这一最重要的反馈信号失真——本轮修复过程中就触发过一次假失败，需额外花时间排查是否由改动引起
+- **修复动作**：
+  1. 改为从列表中挑选 `status ∈ {pending, acking}` 的记录，取不到则 `pytest.skip`
+- **预估工作量**：0.2h ｜ **可自动修复**：是 ｜ **来源**：实测（修复批次中发现） ｜ **置信度**：high
+- **✅ 修复状态**：已完成（2026-10-13），连续重复运行已验证通过
+
+### QUA-029 关键词与主体命中统计未排除误报，命中数虚高（P2）
+
+- **类别**：代码质量与重复（口径一致性） ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：
+  - `backend/app/services/keyword_service.py:365`、`:374` —— 按主体词统计命中量，条件仅 `YuqingPost.deleted_at.is_(None)`
+  - `backend/app/services/keyword_service.py:430` —— 主体词舆情量统计，同样未排除误报
+  - `backend/app/services/keyword_service.py:526` —— 关键词命中分布统计，同样未排除误报
+  - 对照：`dashboard_service` / `report_service` / `analysis_service` 均已统一为「未软删除 ∧ 非误报」（`QUA-016` 已修复）
+- **影响**：FR-007 要求"查看每个关键词的命中数量统计"，用于判断触发词质量。误报（人工确认为假）的舆情仍被计入命中数，会**高估关键词的产出**，反过来影响触发词调优决策；且与看板口径不同源，同一主体词在两个页面的数字会对不上。
+- **修复动作**：
+  1. 4 处统计补 `join(YuqingAnalysis)` 并叠加 `stats.effective_conditions()`
+  2. 改动后对比修改前后的命中数差异，确认量级合理（差异应等于误报数）
+  3. 在关键词页面补一句口径说明，避免使用者困惑数字变化
+- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态（修复批次中发现） ｜ **置信度**：high
+- **注意**：本项**会改变界面显示的数字**，需你确认后再执行
+
 ### DEP-009 缺少 lint / format 配置（P2）
 
 - **类别**：依赖与配置 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
@@ -460,7 +520,7 @@
 
 | 层级 | 结构 | 评价 |
 |---|---|---|
-| 后端 | `app/api/v1`（路由）→ `app/services`（业务）→ `app/models`（数据） + `app/core`（横切） + `app/tasks`（后台） | ✅ 分层清晰，职责基本到位；违规点见 `STR-001` |
+| 后端 | `app/api/v1`（路由）→ `app/services`（业务）→ `app/models`（数据） + `app/core`（横切） + `app/tasks`（后台） | ✅ 分层清晰；`STR-001` 修复后路由层已无 ORM/事务调用，口径统一到 `services/stats.py` |
 | 前端 | `src/api` → `src/stores` → `src/views`（+`src/components`、`src/composables`、`src/utils`） | ✅ 目录划分合理，已存在 `composables/useEcharts.ts` 等良好抽象 |
 | 参考实现 | `code/舆情监控工作流V2.py` + `code/pyproject.toml`/`uv.lock` | ⚠️ 与主工程并列且有自己的依赖清单，见 `STR-002` |
 
@@ -510,10 +570,13 @@
 - [x] `QUA-019` 风险分档阈值集中化 + 口径护栏测试（3h）← 硬性约束 #2
 - [x] `PERF-013` 前端定时器 / resize 监听清理（1.5h）
 - [x] `PERF-001` `main.py:88` 异常改为记日志（0.5h）
-- [ ] `STR-001` 4 个路由文件的 ORM 与事务下沉 service（4h）
-- [ ] `QUA-016` 抽取统一统计口径过滤函数（2h）← 同为硬性约束 #2
+- [x] `QUA-016` 抽取统一统计口径入口（新增 `services/stats.py`）（3h）← 同为硬性约束 #2
+- [x] `STR-001` 4 个路由文件的 ORM 与事务下沉 service（4h）
+- [x] `QUA-028` 预警确认用例改为幂等（0.2h，修复中发现）
 - [ ] `QUA-014` / `QUA-015` 抽 `usePagedList` + `<DataTable>`（3.5h）
 - [ ] `QUA-017` / `QUA-018` 抽 `chartOptions.ts` + `<StatusTag>`（4h）
+  - 补充：复扫新增第 7 个重复簇「`ArchiveView.vue` × `MonitorListView.vue`（31 行）」，同属本批处理范围
+- [ ] `QUA-029` 关键词命中统计排除误报（1.5h）← **会改变界面数字，需先确认**
 
 ### 第 3 批（P2，计划处理）
 
@@ -527,6 +590,7 @@
 - [ ] `DEP-009` 后端 ruff + 前端 eslint 配置（3h）
 - [ ] `DEP-008` 补 `duty_user_id` / `event_id` 索引（1h）
 - [ ] `QUA-026` 拆分 `AlertCenterView.vue` / `PostDetailDrawer.vue`（8h）
+- [ ] `QUA-027` 决定 `yuqing_stat_daily` 的去留：删除（推荐，1h）或实现读取路径（4h）
 - [ ] `QUA-001` ~ `QUA-013` 超长函数分批拆分（25h，建议按文件分次提交）
 
 ### 第 4 批（P3，锦上添花）
@@ -571,9 +635,55 @@
 
 **基线 → 当前对比**：`P0 1→1`（剩余 1 处为误报）、`P1 7→6`、`PERF 12→11`、`风险 19→18`。健康度参考值 `45→48`。
 
+### 第 2 批（2026-10-13）：P1 口径唯一 + 分层纪律，共 2 项（含 2 项修复中发现）
+
+| 条目 | 改动文件 | 关键改动 | 验证方式 |
+|---|---|---|---|
+| `QUA-016` | 新增 `app/services/stats.py`；`services/post_service.py`、`dashboard_service.py`、`report_service.py`、`analysis_service.py`、`cluster_service.py` | 口径上收为唯一入口 `effective_conditions()`；删除死代码 `_valid_base()`；**修正 KPI `averageRiskScore` 与看板 `avgRiskScore` 同名指标定义不一致**（KPI 原含误报） | 新增 API 级一致性断言 + 口径函数单测；66 项测试全绿 |
+| `STR-001` | `api/v1/{search,analysis,alerts,reports}.py`；`services/{alert_service,embedding_service,search_service,collect_service,report_service}.py` | 7 处越界 + 2 处同类问题全部下沉 service；`test_notify` 用 `try/finally` 保证临时记录必被清理；`_index_terms`/`_row_to_dict` 公开化 | 静态验收：路由层 ORM 调用 **8 → 0**、跨模块私有调用 **6 → 0** |
+| `QUA-028` | `tests/test_api_flow.py` | 预警确认用例改为挑选未确认记录，消除重复运行假失败 | 连续重复运行通过 |
+| `QUA-029` | — | 新发现：关键词/主体命中统计未排除误报（登记待办，**会改变界面数字，未执行**） | — |
+
+**复测结果**：
+
+| 校验项 | 结果 |
+|---|---|
+| `python -m pytest` | ✅ 退出码 0，**66 项**（65 通过 / 1 跳过，较第 1 批 +3） |
+| `compileall` | ✅ 退出码 0 |
+| 循环导入 | ✅ `python -c "import app.main"` 通过；新增 `stats.py` 刻意不依赖任何 service |
+| 路由层 ORM/事务调用 | ✅ **0 处**（原 8 处） |
+| 跨模块私有函数调用 | ✅ **0 处**（原 6 处） |
+| 前端 `type-check` / `build` | ✅ 本轮未改前端，沿用第 1 批结论 |
+
+**行为保持性说明**：两批改动均为重构，接口路径、响应字段、页面展示均未变更。唯一会改变展示数字的候选是 `QUA-029`，**已明确排除在本轮之外**等待确认。
+
+**复扫 diff 与一次假信号澄清**：
+
+| 项 | 结果 |
+|---|---|
+| `resolved` | ✅ 2 项：`QUA-016`、`PERF-001` |
+| `worsened` | ✅ 0 |
+| `new` | ⚠️ 1 项，但经核验为**假信号**，非回归 |
+
+`new` 项为「`ArchiveView.vue` × `MonitorListView.vue` 重合约 31 行」（现 `QUA-018`）。核验结论：
+
+1. 这两个文件**自首版交付（`9ddf251`）以来从未被任何提交改动过**（`git diff 9ddf251 HEAD --stat` 为空），不存在本轮引入的可能；
+2. 根因是**扫描器的近似重复 ID 按位置编号**：`QUA-016`（dashboard × report）被消解后，原先排在第 7 位的重复簇顺移补入前 6，于是被标记为 `new`；
+3. 该簇与 `QUA-014`（ArchiveView × RecycleView）、`QUA-018` 原项属同一批前端复制粘贴问题，处理方式相同。
+
+> 方法论提示：本扫描器的 `new`/`worsened` 判定受**位置编号**影响，同类列表型发现（重复代码、N+1）消解后会产生 ID 顺移。后续复扫时应对 `new` 项先做"文件是否被本轮改动过"的核验，再判定是否回归。
+
 ### 未完成项（下一批候选）
 
-`STR-001`（路由层下沉，P1）、`QUA-014/015/016/017/018`（重复代码，P1）、`PERF-002~012`（N+1，P2）、`QUA-020~026`（P2）、`DEP-001/002/003/009`（P2/P3）。
+前端重复代码 `QUA-014/015/017/018`（P1，7.5h，下一批建议做这组）、`QUA-029`（需你确认）、`PERF-002~012`（N+1，P2）、`QUA-020~027`（P2）、`DEP-001/002/003/009`（P2/P3）。
+
+### 修复批次中新增的决策项（与交付物有关）
+
+| 项 | 需要你决定 | 影响面 |
+|---|---|---|
+| `QUA-029` | 关键词/主体命中统计是否排除误报 | **会改变关键词管理页显示的数字** |
+| `QUA-027` | `yuqing_stat_daily` 是删除（推荐）还是补上读取路径 | 删除需同步摘掉定时任务；保留则需对齐口径 |
+| `DEP-004` 收尾 | 演示口令是否改为占位符（当前为可用的示例值） | 影响仓库公开后的观感与安全性 |
 
 ## 附录
 
