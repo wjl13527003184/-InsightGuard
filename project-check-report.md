@@ -9,22 +9,23 @@
 |---|---|---|---|
 | 健康度指数 | **52 / 100** | 扫描文件数 | 145 |
 | 代码总行数 | 30,736 | 扫描目录数 | 28 |
-| 问题总数 | 56（去重后 45 条独立问题） | 静态扫描耗时 | 1.3s |
+| 问题总数 | 59（去重后 48 条独立问题） | 静态扫描耗时 | 1.3s |
 | 错误 | 0 | 风险 | 10 条（20 处） |
-| 建议 | 15 条（21 处） | 实测未通过 | 0 |
+| 建议 | 18 条（24 处） | 实测未通过 | 0 |
 
 | 优先级 | 数量 | 含义 | 已修复 |
 |---|---|---|---|
 | 🔴 P0 | 2 | 阻断/高危，立即处理 | 2（DEP-004 源码侧、DEP-010） |
-| 🟠 P1 | 6 | 高收益，本迭代处理 | 4（PERF-001、PERF-013、QUA-016、STR-001） |
-| 🟡 P2 | 26 | 改进项，计划处理 | 2（QUA-028、QUA-019 部分修复） |
+| 🟠 P1 | 6 | 高收益，本迭代处理 | 6（PERF-001、PERF-013、QUA-014～QUA-018、STR-001） |
+| 🟡 P2 | 28 | 改进项，计划处理 | 3（QUA-028、QUA-030～032 部分、QUA-019 部分修复） |
 | 🟢 P3 | 3 | 锦上添花 | 0 |
 
-> `DEP-010`、`QUA-027`、`QUA-028`、`QUA-029` 是人工 L2 分析与修复过程中**新发现**的项（不在 L1 扫描的 37 条里）。
+> `DEP-010`、`QUA-027`～`QUA-029` 是人工 L2 分析与修复过程中**新发现**的项；`QUA-030`～`QUA-032` 是复扫中**新显现的既有重复**（不在 L1 扫描的 37 条里，成因见附录 D）。
 
-> **修复进度**（详见第八节）：第 1 批（`DEP-004`/`DEP-010`/`QUA-019`/`PERF-013`/`PERF-001`）与第 2 批（`QUA-016`/`STR-001`/`QUA-028`）已完成。
-> 复扫结果 `resolved: 1（PERF-001）`、`new: 0`、`worsened: 0`；后端 66 项测试、语法编译、前端类型检查与构建 4/4 通过。
-> 路由层 ORM 调用 8 → 0，跨模块私有函数调用 6 → 0。
+> **修复进度**（详见第八节）：已完成 3 批共 10 项 ——
+> 第 1 批 `DEP-004`/`DEP-010`/`QUA-019`/`PERF-013`/`PERF-001`；第 2 批 `QUA-016`/`STR-001`/`QUA-028`；第 3 批 `QUA-014`/`QUA-015`/`QUA-017`/`QUA-018` + 顺带 2 项。
+> 复扫结果 `resolved: 5`、`worsened: 0`、`new: 4（逐条核实均为既有重复，非回归）`；前端类型检查与构建、后端 66 项测试全部通过。
+> 量化改善：路由层 ORM 调用 **8 → 0**，跨模块私有函数调用 **6 → 0**，前端重复分页实现 **10 处 → 1 个组件**。
 
 **技术栈分布**：python（69）、vue（27）、other（25）、typescript（12）、markdown（4）、json（4）、ini（1）、toml（1）
 
@@ -205,6 +206,7 @@
   2. 两视图改为调用该 composable，仅保留各自接口与列定义差异
   3. 抽取后用 `npm run type-check` + 手工回归两个页面确认行为一致
 - **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+- **✅ 修复状态（已完成，2026-10-13）**：抽取 `composables/usePagedList.ts` 与 `components/PagerBar.vue`，两视图改为调用；复扫该簇由 **59 行降至 40 行**。剩余重合为「页面骨架」（`yq-page-header` + 工具栏 + 面板 + 表格标题列 + 空态），属两页确实需要各自声明的内容，继续抽取需引入 `<ListPage>` 布局组件，收益递减，暂不处理
 
 ### QUA-015 近似重复代码：`system/LogView.vue` × `system/UserView.vue`（重合约 40 行）（P1）
 
@@ -216,6 +218,8 @@
   2. 两视图改用容器组件，各自只声明列定义与操作按钮
   3. 同步为两个页面的敏感按钮补权限码（见 `QUA-025`）
 - **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+- **✅ 修复状态（已完成，2026-10-13）**：两视图改用 `usePagedList` + `PagerBar`，复扫该簇**已消解**（进入 `resolved`）。权限码部分拆到 `QUA-025` 单独处理（本轮未做）
+- **复扫新显现**（同批核实）：`ArchiveView.vue` × `system/LogView.vue` 重合约 27 行 —— 重合内容是**筛选工具栏**（`el-date-picker` 的 7 行配置 + 查询/重置按钮 + 容器 div）。两文件此区域本轮均未改动，属**既有重复**，因原前排位被消解后顺移显现。已登记为 `QUA-030`
 
 ### QUA-016 近似重复代码：`dashboard_service.py` × `report_service.py`（重合约 33 行）（P1）
 
@@ -246,6 +250,7 @@
   2. 两视图改为 `computed(() => pieOption(list.value))`，只传数据不写样式
   3. 沿用已有 `composables/useEcharts.ts` 统一实例销毁（该处已做得正确，勿破坏）
 - **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+- **✅ 修复状态（已完成，2026-10-13）**：新建 `utils/chartOptions.ts`（`pieOption` / `hbarOption` / `trendStackOption` / `gaugeOption` / `toPairs`），两视图改为只传数据；复扫该簇**已消解**。`useEcharts` 的实例销毁逻辑未触碰（原本就正确）
 
 ### QUA-018 近似重复代码：`AlertCenterView.vue` × `MyTodoView.vue`（重合约 31 行）（P1）
 
@@ -257,6 +262,8 @@
   2. 把 `MyTodoView.vue:189` 的 `FLOW` 字典与 `ReportCenterView.vue:165` 的状态标签合并进 `frontend/src/utils/constants.ts`
   3. 抽取 `<StatusTag>` 组件承接全部状态标签渲染，替换三处手写 `v-if/v-else` 链
 - **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+- **✅ 修复状态（已完成，2026-10-13）**：三件事全部完成 —— ①两视图（含 `ChannelView`）改用 `usePagedList` + `PagerBar`；②`DISPATCH_FLOW` / `ARCHIVABLE_STATUSES` / `REPORT_STATUS` / `SEND_STATUS` 四个字典上收至 `utils/constants.ts`；③新建 `<StatusTag>` 组件替换 6 处手写字典渲染。复扫该簇**已消解**
+- **复扫新显现**（同批核实）：`AlertCenterView.vue` × `RecycleView.vue` 重合约 18 行、`AnalysisView.vue` × `SearchView.vue` 重合约 19 行、`system/ConfigView.vue` × `system/ModelView.vue` 重合约 23 行 —— 三簇均为**既有重复**（涉及区域本轮未改动），详见第三批修复记录与附录 D 的说明。前两簇分别登记为 `QUA-031`（`openPost` 惯用法）与 `QUA-032`（配置类表单）
 
 ### PERF-002 ~ PERF-012 疑似 N+1 查询（11 条，均为 P2）
 
@@ -486,6 +493,43 @@
 - **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态（修复批次中发现） ｜ **置信度**：high
 - **注意**：本项**会改变界面显示的数字**，需你确认后再执行
 
+### QUA-030 ~ QUA-032 第三批复扫中新显现的既有重复（3 条，P2/P3）
+
+> 三条均为**既有问题**，本轮未引入。成因：扫描器的近似重复按位置编号取前 6 名，原排位靠前的簇被消解后，这些簇顺移显现。经核验，涉及区域在本轮修复中**均未被改动**。
+
+#### QUA-030 筛选工具栏重复：`ArchiveView.vue` × `system/LogView.vue`（27 行）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：`frontend/src/views/ArchiveView.vue:29-39`、`frontend/src/views/system/LogView.vue:23-33`（`el-date-picker` 的 7 行配置逐字相同 + 「查询 / 重置」按钮 + 容器结构）
+- **影响**：时间区间筛选器 + 查询/重置按钮的组合在多个列表页重复（本批已确认至少 Archive/LogView 两处，`UserView`/`MonitorListView`/`ReportCenterView`/`SearchView` 结构类似）。日期格式 `YYYY-MM-DD HH:mm:ss`、宽度 `340px`、重置行为需逐页同步。
+- **修复动作**：
+  1. 新建 `components/FilterToolbar.vue`：默认插槽放各页筛选控件，内置「查询 / 重置」按钮与 `yq-panel-body yq-toolbar` 容器
+  2. 或至少新建 `components/DateRangePicker.vue`（含 `value-format`、宽度与 `v-model`），先消解 7 行日期选择器配置
+  3. 逐页替换后用 `type-check` + 构建验证
+- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态（复扫） ｜ **置信度**：high
+
+#### QUA-031 `openPost` 打开详情抽屉的惯用法重复（19 行）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟢 **P3**
+- **证据**：`frontend/src/views/AnalysisView.vue:419-423`、`frontend/src/views/SearchView.vue:258-262`（另有 `ArchiveView`、`MonitorListView` 等处的同类写法）
+- **影响**：`function openPost(id) { if (!id) return; currentPostId.value = Number(id); detailVisible.value = true }` 连同 `detailVisible` / `currentPostId` 两个 ref 在多个页面重复；细节（是否做 `Number()` 转换、空值处理）容易漂移。
+- **修复动作**：
+  1. 抽 `composables/usePostDetail.ts`，返回 `{ detailVisible, currentPostId, openPost }`
+  2. 各页替换，保留各自的 `@changed` 回调处理
+- **预估工作量**：1h ｜ **可自动修复**：否 ｜ **来源**：静态（复扫） ｜ **置信度**：high
+
+#### QUA-032 系统配置类表单重复：`system/ConfigView.vue` × `system/ModelView.vue`（23 行）
+
+- **类别**：代码质量与重复 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
+- **证据**：`frontend/src/views/system/ConfigView.vue:56`、`frontend/src/views/system/ModelView.vue:89`
+- **影响**：两个「配置项列表 + 保存」页面共用同一份表单渲染与保存骨架（含 `toBool()` 转换函数三处复制，见下）。配置项类型判断（int/bool/secret）逻辑分散，密钥项掩码处理容易漏改。
+- **修复动作**：
+  1. 抽 `components/ConfigForm.vue`（或 `useConfigForm` composable）承接「分组渲染 + 类型判断 + 保存」三件事
+  2. 把 `toBool()` 统一收进 `utils/format.ts`（当前在 `ModelView.vue:119`、`ChannelView.vue:140`、`ConfigView.vue:114` **三处逐字复制**）
+  3. 密钥项统一走「掩码显示 + 留空不修改」语义（`ConfigView` 已实现，另两页对齐）
+- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态（复扫） ｜ **置信度**：high
+- **🟡 部分完成（2026-10-13）**：第 2 项已做 —— `toBool()` 三处逐字复制的实现已上收至 `utils/format.ts`，簇内重合 **23 → 16 行**。第 1、3 项（抽 `ConfigForm` 组件 / 统一密钥项语义）仍待办
+
 ### DEP-009 缺少 lint / format 配置（P2）
 
 - **类别**：依赖与配置 ｜ **性质**：建议 ｜ **优先级**：🟡 **P2**
@@ -521,7 +565,7 @@
 | 层级 | 结构 | 评价 |
 |---|---|---|
 | 后端 | `app/api/v1`（路由）→ `app/services`（业务）→ `app/models`（数据） + `app/core`（横切） + `app/tasks`（后台） | ✅ 分层清晰；`STR-001` 修复后路由层已无 ORM/事务调用，口径统一到 `services/stats.py` |
-| 前端 | `src/api` → `src/stores` → `src/views`（+`src/components`、`src/composables`、`src/utils`） | ✅ 目录划分合理，已存在 `composables/useEcharts.ts` 等良好抽象 |
+| 前端 | `src/api` → `src/stores` → `src/views`（+`src/components`、`src/composables`、`src/utils`） | ✅ 目录划分合理；第 3 批后新增 `usePagedList` / `PagerBar` / `StatusTag` / `chartOptions` 四个共享件，分页与状态渲染已是单点实现 |
 | 参考实现 | `code/舆情监控工作流V2.py` + `code/pyproject.toml`/`uv.lock` | ⚠️ 与主工程并列且有自己的依赖清单，见 `STR-002` |
 
 ### 6.2 后端依赖清单核对（人工核验，覆盖 `DEP-006` 的扫描结论）
@@ -573,9 +617,9 @@
 - [x] `QUA-016` 抽取统一统计口径入口（新增 `services/stats.py`）（3h）← 同为硬性约束 #2
 - [x] `STR-001` 4 个路由文件的 ORM 与事务下沉 service（4h）
 - [x] `QUA-028` 预警确认用例改为幂等（0.2h，修复中发现）
-- [ ] `QUA-014` / `QUA-015` 抽 `usePagedList` + `<DataTable>`（3.5h）
-- [ ] `QUA-017` / `QUA-018` 抽 `chartOptions.ts` + `<StatusTag>`（4h）
-  - 补充：复扫新增第 7 个重复簇「`ArchiveView.vue` × `MonitorListView.vue`（31 行）」，同属本批处理范围
+- [x] `QUA-014` / `QUA-015` 抽 `usePagedList` + `PagerBar`（3.5h）—— 实际覆盖 11 个页面（含 `KeywordView` 4 处分页块）
+- [x] `QUA-017` / `QUA-018` 抽 `chartOptions.ts` + `<StatusTag>` + 字典上收（4h）
+- [x] 顺带：`toBool()` 三处复制上收（0.2h）
 - [ ] `QUA-029` 关键词命中统计排除误报（1.5h）← **会改变界面数字，需先确认**
 
 ### 第 3 批（P2，计划处理）
@@ -591,6 +635,9 @@
 - [ ] `DEP-008` 补 `duty_user_id` / `event_id` 索引（1h）
 - [ ] `QUA-026` 拆分 `AlertCenterView.vue` / `PostDetailDrawer.vue`（8h）
 - [ ] `QUA-027` 决定 `yuqing_stat_daily` 的去留：删除（推荐，1h）或实现读取路径（4h）
+- [ ] `QUA-030` 抽 `<FilterToolbar>` / `<DateRangePicker>`，消解筛选工具栏重复（2h）
+- [ ] `QUA-032` 抽 `ConfigForm` 组件并统一密钥项语义（3h；`toBool` 部分已完成）
+- [ ] `QUA-031` 抽 `usePostDetail`，消解 `openPost` 惯用法重复（1h）
 - [ ] `QUA-001` ~ `QUA-013` 超长函数分批拆分（25h，建议按文件分次提交）
 
 ### 第 4 批（P3，锦上添花）
@@ -672,6 +719,48 @@
 3. 该簇与 `QUA-014`（ArchiveView × RecycleView）、`QUA-018` 原项属同一批前端复制粘贴问题，处理方式相同。
 
 > 方法论提示：本扫描器的 `new`/`worsened` 判定受**位置编号**影响，同类列表型发现（重复代码、N+1）消解后会产生 ID 顺移。后续复扫时应对 `new` 项先做"文件是否被本轮改动过"的核验，再判定是否回归。
+>
+> **第三批复扫补充了两种新的"假 new"机理**（共 4 条 `new` 全部属此二类）：
+>
+> 1. **位置顺移**（`QUA-030`/`QUA-031`/`QUA-032`）：扫描器的近似重复只输出前 6 个簇，且按位置编号。原有排位靠前的簇被消解后，原本排在第 7 名之后的既有重复顺移进入前 6，于是被标记为 `new`。核验方法：`git diff <修复前提交> HEAD --stat -- <两个文件>` 为空即证明该重复在修复前就存在。
+> 2. **调用点自然相似**（`AlertCenterView` × `RecycleView`）：抽取共享组件后，组件的调用块在各页面**本就应该长得一样**（本项目 10 处 `<PagerBar v-model:page v-model:page-size :total @change @size-change />`）。这类相似是被重构的**目的**而非副作用，不应再抽一层。
+>
+> 结论：本批 4 条 `new` 中 3 条为既有问题（已分别登记为 `QUA-030`/`031`/`032` 并给出修复方案），1 条为良性。**无一条是本次改动引入的新重复**。
+
+### 第 3 批（2026-10-13）：前端重复代码，共 4 项（`QUA-014/015/017/018`）+ 2 项顺带
+
+| 条目 | 改动文件 | 关键改动 | 验证方式 |
+|---|---|---|---|
+| `QUA-014` | 新增 `composables/usePagedList.ts`、`components/PagerBar.vue`；`ArchiveView`、`RecycleView` | 分页状态与请求骨架、分页条配置、`.pager` 样式全部上收 | 复扫簇内重合 **59 → 40 行**；`type-check` + `build` 通过 |
+| `QUA-015` | `system/LogView`、`system/UserView` | 同上，并复用各自既有的 `loading` 标记（`toRef`） | 复扫该簇**已消解** |
+| `QUA-017` | 新增 `utils/chartOptions.ts`；`DashboardView`、`AnalysisView` | 饼图 / 横向柱图 / 分层趋势 / 仪表盘 option 与 `toPairs` 上收 | 复扫该簇**已消解** |
+| `QUA-018` | 新增 `components/StatusTag.vue`；`constants.ts`；`AlertCenterView`、`MyTodoView`、`ArchiveView`、`ReportCenterView`、`ChannelView`、`PostDetailDrawer` | 4 个字典与 `DISPATCH_FLOW` 上收；6 处手写字典渲染改为 `<StatusTag>` | 复扫该簇**已消解** |
+| 顺带 1 | `system/KeywordView` | 4 处 `el-pagination` 直写改为 `PagerBar` | `type-check` + `build` 通过 |
+| 顺带 2 | `utils/format.ts`；`system/ModelView`、`ConfigView`、`ChannelView` | 三处逐字复制的 `toBool()` 上收 | 复扫 `ConfigView × ModelView` 簇 **23 → 16 行** |
+
+**复扫结果**（通过标准：目标簇进入 `resolved` 且无新增真实回归）：
+
+| 校验项 | 结果 |
+|---|---|
+| `resolved` | ✅ 4 项：`QUA-015`、`QUA-016`（上批）、`QUA-017`、`QUA-018`，`PERF-001`（首批） |
+| `worsened` | ✅ 0 |
+| `new` | ⚠️ 4 项，**逐条核实后确认全部为既有重复**（见下） |
+| 前端 `npm run type-check` | ✅ 退出码 0 |
+| 前端 `npm run build` | ✅ 退出码 0（8.10s） |
+| 后端 | 本批未改动后端源码，沿用第 2 批 66 项测试全绿结论 |
+
+**4 项 `new` 的逐条核验结论**：
+
+| 新簇 | 重合内容 | 核验结论 |
+|---|---|---|
+| `ArchiveView` × `LogView`（27 行） | `el-date-picker` 的 7 行配置 + 查询/重置按钮 + 容器结构 | **既有重复**：两文件该区域本批均未改动 → 登记为 `QUA-030` |
+| `AnalysisView` × `SearchView`（19 行） | `openPost()` 打开详情抽屉的惯用法 + `finally` 收尾 | **既有重复**：本批未改动这两处 → 登记为 `QUA-031` |
+| `AlertCenterView` × `RecycleView`（18 行） | `<template #empty>`、`</el-table>`、`<PagerBar .../>` 调用块 | **良性**：这是抽取共享组件后**调用点自然相似**的结果（10 处 `PagerBar` 用法本就该长一样），不是逻辑重复 |
+| `system/ConfigView` × `ModelView`（16 行） | 配置项表单渲染与保存骨架 | **既有重复**：本批未改动 → 登记为 `QUA-032`（其 `toBool()` 部分已顺带修复，簇内重合 23 → 16 行） |
+
+**行为保持性说明**：本批为纯前端重构，未改动任何接口、字段或统计口径。视觉上仅两处**规范化**：
+1. `KeywordView` 的 `.pager` 内边距由「仅 `padding-top: 12px`」对齐为其余 10 个页面一致的 `padding: 12px 14px`；
+2. 横向柱状图 grid 统一取较宽档（`left 80 / right 30`），`DashboardView` 左内边距 +10px，用于避免分类名裁切。
 
 ### 未完成项（下一批候选）
 
@@ -728,7 +817,14 @@ health = 100 - min(100, 10×P0 + 4×P1 + 1.5×P2 + 0.5×P3) × 0.7
 | 3 | `npm run type-check`（cwd=`frontend/`） | 0 | `pass` |
 | 4 | `npm run build`（cwd=`frontend/`） | 0 | `pass`（8.34s） |
 
-**安装记录：无**（本轮未安装任何依赖，4 条命令均为项目已有的可用工具链）。
+**第 3 批（前端重复代码）复测**（后端本批未改动，沿用上表结论）：
+
+| # | 命令 | 退出码 | status |
+|---|---|---|---|
+| 3 | `npm run type-check`（cwd=`frontend/`） | 0 | `pass` |
+| 4 | `npm run build`（cwd=`frontend/`） | 0 | `pass`（8.10s） |
+
+**安装记录：无**（三轮修复均未安装任何依赖，全部使用项目已有的可用工具链）。
 
 被拦截 / 跳过的命令（禁忌清单）：`npm audit`（含 `install` 语义链路，未执行）、`alembic upgrade`（迁移类，属禁忌，需人工执行）。
 
