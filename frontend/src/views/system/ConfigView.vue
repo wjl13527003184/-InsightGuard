@@ -67,6 +67,7 @@ import { systemApi } from '@/api'
 import StatCard from '@/components/StatCard.vue'
 import { useUserStore } from '@/stores/user'
 import { SENSE_LEVELS } from '@/utils/constants'
+import { toBool } from '@/utils/format'
 
 const userStore = useUserStore()
 const canEdit = computed(() => userStore.can('system:config'))
@@ -111,9 +112,6 @@ function renderType(item: Record<string, any>) {
   return 'string'
 }
 
-function toBool(value: unknown) {
-  return ['true', '1', 'yes', true].includes(value as never)
-}
 
 async function loadConfigs() {
   loading.configs = true

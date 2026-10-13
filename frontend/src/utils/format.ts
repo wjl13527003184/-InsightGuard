@@ -79,6 +79,16 @@ export function dictLabel<T extends { label: string }>(
   return dict[code]?.label || code
 }
 
+/**
+ * 配置值的布尔归一化：后端配置项以字符串存储（`"true"` / `"1"` / `"yes"` / 真值）。
+ *
+ * 原先在 `system/ModelView.vue`、`system/ConfigView.vue`、`system/ChannelView.vue`
+ * 三处逐字复制，现统一到此处。
+ */
+export function toBool(value: unknown): boolean {
+  return ['true', '1', 'yes', true].includes(value as never)
+}
+
 /** 字典标签配色：`dictType(ALERT_STATUS, row.status)`，未命中回落到 `info`。 */
 export function dictType(
   dict: Record<string, { type?: string }>,

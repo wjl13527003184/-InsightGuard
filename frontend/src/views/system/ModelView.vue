@@ -99,6 +99,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { analysisApi, systemApi } from '@/api'
 import { useUserStore } from '@/stores/user'
 import { SENSE_LEVELS } from '@/utils/constants'
+import { toBool } from '@/utils/format'
 
 const userStore = useUserStore()
 const canEdit = computed(() => userStore.can('system:model'))
@@ -116,9 +117,6 @@ const reanalyzeResult = ref<Record<string, any> | null>(null)
 const descColumns = computed(() => (window.innerWidth < 768 ? 1 : 3))
 const llmEnabled = computed(() => Boolean(status.value?.llm?.enabled) && status.value?.llm?.circuit === 'closed')
 
-function toBool(value: unknown) {
-  return ['true', '1', 'yes', true].includes(value as never)
-}
 
 async function loadConfigs() {
   loading.configs = true

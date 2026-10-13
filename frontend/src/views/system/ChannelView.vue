@@ -100,6 +100,7 @@ import { alertApi, systemApi } from '@/api'
 import StatusTag from '@/components/StatusTag.vue'
 import { useUserStore } from '@/stores/user'
 import { CHANNEL_LABELS, SEND_STATUS } from '@/utils/constants'
+import { toBool } from '@/utils/format'
 
 const userStore = useUserStore()
 const canEdit = computed(() => userStore.can('system:channel'))
@@ -136,9 +137,6 @@ function secretHint(item?: Record<string, any>) {
   return item?.configValue ? '已配置（掩码显示），留空表示不修改' : '未配置，请输入'
 }
 
-function toBool(value: unknown) {
-  return ['true', '1', 'yes', true].includes(value as never)
-}
 
 async function loadGroup(group: 'sms' | 'email') {
   loading[group] = true
