@@ -240,6 +240,17 @@ export const systemApi = {
   updateConfigs: (items: Dict[]) => request<Dict>({ url: '/system/configs', method: 'PUT', data: { items } }),
   dicts: (params: Dict) => request<Dict[]>({ url: '/system/dicts', params }),
 
+  models: (params?: Dict) => request<Dict[]>({ url: '/system/models', params }),
+  modelTypes: () => request<Dict[]>({ url: '/system/models/types' }),
+  createModel: (data: Dict) => request<Dict>({ url: '/system/models', method: 'POST', data }),
+  updateModel: (id: number, data: Dict) =>
+    request<Dict>({ url: `/system/models/${id}`, method: 'PUT', data }),
+  deleteModel: (id: number) => request<Dict>({ url: `/system/models/${id}`, method: 'DELETE' }),
+  changeModelStatus: (id: number, isEnabled: boolean) =>
+    request<Dict>({ url: `/system/models/${id}/status`, method: 'PUT', data: { isEnabled } }),
+  setDefaultModel: (id: number) =>
+    request<Dict>({ url: `/system/models/${id}/default`, method: 'PUT' }),
+
   logs: (params: Dict) => request<PageData<Dict>>({ url: '/system/logs', params }),
   downloadLogs: async (params: Dict) => {
     const { blob, filename } = await download('/system/logs/export', params)

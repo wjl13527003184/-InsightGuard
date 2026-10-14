@@ -17,7 +17,7 @@ from app.core.deps import (
 from app.core.response import page as page_payload, ok
 from app.core.timeutil import parse_datetime
 from app.db.session import get_db
-from app.services import audit, system_service
+from app.services import audit, model_service, system_service
 
 router = APIRouter(prefix="/system", tags=["系统管理"])
 
@@ -67,6 +67,27 @@ class ConfigItemIn(BaseModel):
 
 class ConfigBatchIn(BaseModel):
     items: list[ConfigItemIn] = Field(min_length=1)
+
+
+class ModelIn(BaseModel):
+    """模型配置入参（FR-052）。`apiKey` 留空或保持掩码表示不修改。"""
+
+    name: str | None = Field(default=None, max_length=64)
+    modelType: str | None = Field(default=None, max_length=32)
+    apiBase: str | None = Field(default=None, max_length=255)
+    apiKey: str | None = Field(default=None, max_length=512)
+    temperature: float | None = Field(default=None, ge=0, le=2)
+    maxTokens: int | None = Field(default=None, ge=1, le=32768)
+    topP: float | None = Field(default=None, ge=0, le=1)
+    timeoutSeconds: int | None = Field(default=None, ge=1, le=600)
+    isEnabled: bool | None = None
+    isDefault: bool | None = None
+    remark: str | None = Field(default=None, max_length=255)
+    version: int | None = None
+
+
+class ModelStatusIn(BaseModel):
+    isEnabled: bool
 
 
 # ---------------------------------------------------------------- 状态与用户
@@ -258,6 +279,108 @@ def permissions(
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
     return ok(system_service.permission_tree(db))
+
+
+# ---------------------------------------------------------------- 模型配置
+
+
+@router.get("/models/types", summary="模型类型字典（含默认 API 地址）")
+def list_model_types(
+    _: Annotated[CurrentUser, Depends(require_permission("system:model"))],
+) -> dict:
+    return ok(model_service.model_types())
+
+
+@router.get("/models", summary="模型配置列表（API 密钥掩码）")
+def list_models(
+    _: Annotated[CurrentUser, Depends(require_permission("system:model"))],
+    db: Annotated[Session, Depends(get_db)],
+    keyword: str | None = Query(None, description="按模型名称模糊匹配"),
+    modelType: str | None = Query(None, description="按模型类型过滤"),
+    isEnabled: bool | None = Query(None, description="按启用状态过滤"),
+) -> dict:
+    return ok(model_service.list_models(db, keyword=keyword, model_type=modelType, is_enabled=isEnabled))
+
+
+@router.post("/models", summary="新增模型配置")
+def create_model(
+    payload: ModelIn,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("system:model"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = model_service.create_model(db, payload.model_dump(exclude_none=True))
+    audit.record(
+        db, module="system", action="model:create", user=user, target_type="sys_model",
+        target_id=row.id,
+        after={"name": row.name, "modelType": row.model_type, "isEnabled": bool(row.is_enabled)},
+        request=request,
+    )
+    return ok(model_service.model_to_dict(row))
+
+
+@router.put("/models/{model_id}", summary="编辑模型配置（乐观锁）")
+def update_model(
+    model_id: int,
+    payload: ModelIn,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("system:model"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = model_service.update_model(db, model_id, payload.model_dump(exclude_none=True))
+    audit.record(
+        db, module="system", action="model:update", user=user, target_type="sys_model",
+        target_id=row.id,
+        after={"name": row.name, "modelType": row.model_type, "isEnabled": bool(row.is_enabled)},
+        request=request,
+    )
+    return ok(model_service.model_to_dict(row))
+
+
+@router.put("/models/{model_id}/status", summary="启用 / 禁用模型")
+def change_model_status(
+    model_id: int,
+    payload: ModelStatusIn,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("system:model"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = model_service.set_status(db, model_id, payload.isEnabled)
+    audit.record(
+        db, module="system", action="model:status", user=user, target_type="sys_model",
+        target_id=row.id, after={"isEnabled": payload.isEnabled}, request=request,
+    )
+    return ok(model_service.model_to_dict(row))
+
+
+@router.put("/models/{model_id}/default", summary="设为当前使用")
+def set_default_model(
+    model_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("system:model"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = model_service.set_default(db, model_id)
+    audit.record(
+        db, module="system", action="model:default", user=user, target_type="sys_model",
+        target_id=row.id, after={"isDefault": True}, request=request,
+    )
+    return ok(model_service.model_to_dict(row))
+
+
+@router.delete("/models/{model_id}", summary="删除模型配置（软删除）")
+def delete_model(
+    model_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("system:model"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = model_service.delete_model(db, model_id)
+    audit.record(
+        db, module="system", action="model:delete", user=user, target_type="sys_model",
+        target_id=row.id, before={"name": row.name}, request=request,
+    )
+    return ok({"id": model_id})
 
 
 # ---------------------------------------------------------------- 配置与字典

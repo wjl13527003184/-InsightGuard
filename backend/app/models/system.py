@@ -1,8 +1,9 @@
-"""系统域模型：用户、角色、权限、操作日志、配置、字典、站内消息。"""
+"""系统域模型：用户、角色、权限、操作日志、配置、字典、站内消息、模型配置。"""
 
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -14,6 +15,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    Numeric,
     SmallInteger,
     String,
     Table,
@@ -191,3 +193,32 @@ class SysMessage(EntityMixin, Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     __table_args__ = (Index("idx_message_user_read", "user_id", "is_read"),)
+
+
+class SysModel(EntityMixin, Base):
+    """大模型配置（FR-052）：支持登记多个模型，按需启用并指定「当前使用」。
+
+    `api_key` 以 Fernet 加密落库（`enc:v1:` 前缀），任何接口响应只返回掩码（NFR-008）。
+    """
+
+    __tablename__ = "sys_model"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False, comment="模型名称，如 deepseek-chat")
+    model_type: Mapped[str] = mapped_column(
+        String(32), default="deepseek", nullable=False, comment="deepseek/openai/qwen/ollama/custom"
+    )
+    api_base: Mapped[str | None] = mapped_column(String(255), nullable=True, comment="API 地址")
+    api_key: Mapped[str | None] = mapped_column(String(512), nullable=True, comment="加密存储的 API 密钥")
+    temperature: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=Decimal("0.20"), nullable=False)
+    max_tokens: Mapped[int] = mapped_column(Integer, default=2048, nullable=False)
+    top_p: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=Decimal("1.00"), nullable=False)
+    timeout_seconds: Mapped[int] = mapped_column(Integer, default=30, nullable=False)
+    is_enabled: Mapped[int] = mapped_column(SmallInteger, default=1, nullable=False)
+    is_default: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False, comment="1 表示当前使用")
+    remark: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    __table_args__ = (
+        Index("idx_model_enabled", "is_enabled", "is_default"),
+        Index("idx_model_type", "model_type"),
+    )

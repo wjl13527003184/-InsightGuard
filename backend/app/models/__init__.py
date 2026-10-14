@@ -31,6 +31,7 @@ from app.models.system import (
     SysDict,
     SysDictItem,
     SysMessage,
+    SysModel,
     SysOperationLog,
     SysPermission,
     SysRole,
@@ -50,7 +51,7 @@ __all__ = [
     "Base",
     # system
     "SysUser", "SysRole", "SysPermission", "SysOperationLog", "SysConfig",
-    "SysDict", "SysDictItem", "SysMessage", "sys_user_role", "sys_role_permission",
+    "SysDict", "SysDictItem", "SysMessage", "SysModel", "sys_user_role", "sys_role_permission",
     # keyword
     "MonitorSubject", "MonitorNegativeWord", "MonitorKeywordRule", "MonitorWhitelist",
     # post

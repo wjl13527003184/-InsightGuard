@@ -82,6 +82,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '模型与灵敏度', permission: 'system:model', icon: 'MagicStick' },
       },
       {
+        path: 'system/model-config',
+        name: 'system-model-config',
+        component: () => import('@/views/system/ModelConfigView.vue'),
+        meta: { title: '模型配置', permission: 'system:model', icon: 'Cpu' },
+      },
+      {
         path: 'system/channel',
         name: 'system-channel',
         component: () => import('@/views/system/ChannelView.vue'),

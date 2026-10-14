@@ -1,6 +1,6 @@
 # yuqing-analysis-platform 规约（Spec）
 
-- **版本**：v1.4
+- **版本**：v1.5
 - **状态**：已生效
 - **最后更新**：2026-10-13
 - **来源**：原始需求「参考舆情监控系统-完整说明书，开发一个功能完善的舆情分析后台系统，数据库 127.0.0.1/root/123456/yuqingfenxi，包含采集接入、实时监控预警、情感分析、热点聚类、传播路径与影响力、趋势可视化、关键词与语义搜索、多维统计报表、用户权限与角色管理、操作日志与审计、系统配置与阈值、数据导出与报告生成；界面含数据看板、监控列表、分析详情、预警中心、报表中心、系统管理；响应式多终端；表结构预留扩展字段。」
@@ -100,6 +100,7 @@
 | FR-049 | 系统可以将同一事件的跨平台舆情自动归并为同一事件（供静默期与聚类共用事件模型） | Must | 评审建议 R-02 / C1 |
 | FR-050 | 系统对写操作支持幂等键去重，对配置类编辑使用乐观锁 `version`，冲突时返回可读提示 | Must | 评审建议 R-11 |
 | FR-051 | 系统在无数据、无关键词、聚类样本不足、图谱无节点等场景返回结构化空态而非报错或空白页 | Must | 评审建议 R-23 |
+| FR-052 | 管理员可以登记多个大模型配置（模型名称、模型类型、API 地址、API 密钥、温度 / 最大令牌数 / Top P / 超时等参数、启用状态），支持列表查看、新增、编辑、删除、启用 / 禁用与指定「当前使用」；配置持久化存储，API 密钥加密落库且接口只回显掩码 | Must | 本版新增（模型配置界面） |
 
 ## 5. 数据模型
 
@@ -118,6 +119,7 @@
 | `sys_config` | id / config_key / config_value / value_type / group_name / is_secret / description | BIGINT / VARCHAR(128) / TEXT / VARCHAR(16) / VARCHAR(64) / TINYINT / VARCHAR(255) | config_key 唯一 | `is_secret=1` 的返回掩码 |
 | `sys_dict` / `sys_dict_item` | 字典类型 / 项 | — | — | 处置状态、平台、等级等枚举 |
 | `sys_message` | id / user_id / title / content / biz_type / biz_id / is_read / read_at | — | 索引 `(user_id, is_read)` | FR-048 站内消息 |
+| `sys_model` | id / name / model_type / api_base / api_key / temperature / max_tokens / top_p / timeout_seconds / is_enabled / is_default / remark | BIGINT / VARCHAR(64) / VARCHAR(32) / VARCHAR(255) / VARCHAR(512) / DECIMAL(3,2) / INT / DECIMAL(3,2) / INT / TINYINT / TINYINT / VARCHAR(255) | 索引 `(is_enabled, is_default)`、`(model_type)` | FR-052 模型配置；`name` 逻辑唯一（软删除行不占用）；`api_key` 为 Fernet 加密串；同一时刻至多一行 `is_default=1` |
 
 ### 5.2 关键词与规则
 
@@ -221,6 +223,13 @@
 | `GET/POST/PUT/DELETE /system/roles` | code, name, permissions[] | 角色对象 | 409 code 重复；409 内置角色不可删 |
 | `GET /system/permissions` | — | 权限码与菜单树 | 403 |
 | `GET/PUT /system/configs` | group, key, value, version | 配置项（`is_secret` 值掩码） | 409 乐观锁冲突；400 值类型非法 |
+| `GET /system/models` | keyword, modelType, isEnabled | 模型配置数组（`apiKey` 掩码、`hasApiKey` 标记） | 403 |
+| `GET /system/models/types` | — | 模型类型字典（value / label / defaultApiBase） | 403 |
+| `POST /system/models` | name, modelType, apiBase, apiKey, temperature, maxTokens, topP, timeoutSeconds, isEnabled, isDefault, remark | 模型对象 | 409 name 重复；400 参数越界 / 地址非 http(s) / 类型非法；403 |
+| `PUT /system/models/{id}` | 同上 + version | 模型对象 | 409 乐观锁冲突；404 不存在；`apiKey` 留空或为掩码时保持原密钥 |
+| `PUT /system/models/{id}/status` | isEnabled | 模型对象 | 404；禁用当前项后自动切换到其它启用项 |
+| `PUT /system/models/{id}/default` | — | 模型对象 | 400 未启用不可设为当前；404 |
+| `DELETE /system/models/{id}` | — | `{id}` | 404；软删除并让出「当前使用」 |
 | `GET /system/logs` | module, operatorId, action, result, 时间, page | 日志分页 | 403 |
 | `GET /system/logs/export` | 同筛选条件 | 文件流 | 403；413 超限 |
 | `GET /dashboard/stream`（可选 SSE） | — | 事件流（预警/新增计数） | 客户端不支持时前端回退 30s 轮询 |
@@ -333,6 +342,7 @@
 
 | 版本 | 日期 | 变更内容 | 触发来源 |
 | --- | --- | --- | --- |
+| v1.5 | 2026-10-14 | **新增需求：模型配置管理（FR-052）**。① 新增 `sys_model` 表（`name` / `model_type` / `api_base` / `api_key` / `temperature` / `max_tokens` / `top_p` / `timeout_seconds` / `is_enabled` / `is_default` / `remark`），`api_key` 以 Fernet 加密落库、接口只回显掩码（NFR-008），`name` 逻辑唯一（软删除行不占用）；② 新增接口 `GET/POST /system/models`、`GET /system/models/types`、`PUT/DELETE /system/models/{id}`、`PUT /system/models/{id}/status`、`PUT /system/models/{id}/default`，统一 `/api/v1` 前缀与 `{code,message,data,traceId}` 响应体，鉴权码 `system:model`，写接口带乐观锁 `version` 与操作日志；**「当前使用」全局唯一**：设为当前会清空其它行，禁用/删除当前项后自动切换到其它启用项，有启用模型时保证必有一条当前使用（为空时不强造）；③ 新增前端「系统管理 → 模型配置」页面（列表 / 新增 / 编辑 / 删除 / 启停 / 设为当前，含筛选、空态与 768px 断点横向滚动）；④ 生成方式仍为 `init_db.py` 的 `create_all`（项目无 Alembic），不预置种子行，避免与「模型与灵敏度」的环境变量口径混淆；⑤ **未接入调用链路**：`llm.py` 仍按环境变量 `DEEPSEEK_*` 调用，本版交付配置管理本身，把「按 `sys_model` 解析接入参数」列为后续项 | 用户新增需求（模型配置界面） |
 | v1.4 | 2026-10-13 | 缺陷修复（承接 v1.3 遗留项）：**修复 `collect_service.build_rows` 平台归一化空操作**。新增 `normalize_platform()`：命中编码直接使用 → 命中中文名转成对应编码 → 未登记的自定义来源归入 `import`；`build_rows` 入参由 `platform_codes: set[str]` 改为 `platform_map: dict[str, str]`（编码 → 中文名），导入文件里的中文平台名不再被原样写入 `platform_code`。新增幂等运维脚本 `scripts/normalize_platform_codes.py`（支持 `--dry-run`）归一存量数据：同步重算 `dedup_hash`（指纹含平台编码，避免归一后重复导入被放行）、重算受影响事件的 `platform_count`、按需删除冲突预聚合行并重建 `yuqing_stat_daily`。演示库已执行：归一 21 条（`校园墙` → `campus_wall`）、删除 2 条冲突预聚合行并重建 208 行。验证：来源分布不再出现重复「校园墙」；按 `campus_wall` 筛选由 183 条修正为 216 条，返回行编码全部规范 | 交付验证（来源分布重复项与平台筛选失效） |
 | v1.3 | 2026-10-13 | 展示口径约定（不改变需求与验收标准、不改接口契约）：**舆情的「来源」在界面上一律展示 `yuqing_source.name` 中文名，接口仍返回 `platform_code`**，由前端 `usePlatformOptions` 统一映射（模块级单例缓存，优先复用筛选条件接口已返回的平台列表，避免重复请求；未命中字典时回落编码本身）。覆盖监控列表、看板最近舆情、看板「来源平台分布」与分析「来源平台风险概览」图表、传播图谱平台节点与平台分布、检索结果、详情抽屉、我的待办、归档中心、回收站、预警中心；报表与导出文件保持机器可读口径，仍输出 `platform_code`。**遗留缺陷（未在本版修复）**：`collect_service.build_rows` 的平台归一化分支为空操作（`platform_code = platform_raw or "import"` 被重复赋值，注释声称的「按中文名归一到编码、未登记归入导入来源」并未生效），导入文件里的中文平台名会被原样写入 `platform_code`；当前演示库中因此存在 21 条 `platform_code='校园墙'` 的记录，导致来源分布出现两个「校园墙」 | 交付验证（来源列可读性反馈） |
 | v1.2 | 2026-10-13 | 缺陷修复（4 项，均为实现与既定需求对齐，不改变需求与验收标准）：<br/>① **图表渲染时序**：`useEcharts` 的 `watch` 改为 `flush: 'post'` 并新增对容器 ref 的监听，容器在 `loading` / `empty` 分支间销毁重建时按当前 DOM 重新 `init`；修复数据看板与分析详情页 8 个图表全部空白（原 `flush: 'pre'` 在 DOM 更新前执行，`chartRef` 为空即静默返回且不再重试）；<br/>② **导出与 Excel 报表**：`report_task.dim_filter` 写入前统一 `datetime → 字符串`（`load_posts` 再还原），修复 `/posts/export` 因 `datetime` 无法 JSON 序列化返回 500；`render_excel` 在 `write_only` 模式下改用行序号判断表头，修复 `WriteOnlyWorksheet has no attribute 'max_row'` 导致 xlsx 报表必失败（AC-012 / FR-035 / FR-036）；<br/>③ **手机号与邮箱脱敏**：`/auth/me`、`/system/users`、`/alerts/duty`、`/alerts/overview.currentDuty` 以及预警发送记录 `target` 一律按 NFR-008 脱敏；写接口忽略含掩码占位符（`*`）的手机号 / 邮箱，避免列表脱敏值经表单回填后覆盖真实数据；<br/>④ **界面一致性**：引入 Element Plus 官方暗色变量并显式覆写 `--el-menu-text-color`，修复深色模式侧栏菜单对比度仅 1.25:1 近乎不可见；`RiskTags` 在归档时不再重复渲染两个「已归档」；`MyTodoView` 的 `el-link :underline="false"` 改为 `underline="never"`，消除逐行废弃 API 告警 | 交付验证（T-20：AC / EDGE 逐条验证与多分辨率截图比对） |

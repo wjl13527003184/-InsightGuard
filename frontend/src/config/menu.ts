@@ -63,6 +63,7 @@ export const MENU: MenuItem[] = [
     children: [
       { code: 'system:keyword', title: '关键词设置', icon: 'Key', path: '/system/keyword', permission: 'system:keyword' },
       { code: 'system:model', title: '模型与灵敏度', icon: 'MagicStick', path: '/system/model', permission: 'system:model' },
+      { code: 'system:model-config', title: '模型配置', icon: 'Cpu', path: '/system/model-config', permission: 'system:model' },
       { code: 'system:channel', title: '通知通道', icon: 'Message', path: '/system/channel', permission: 'system:channel' },
       { code: 'system:user', title: '用户管理', icon: 'User', path: '/system/user', permission: 'system:user' },
       { code: 'system:role', title: '角色管理', icon: 'Avatar', path: '/system/role', permission: 'system:role' },
