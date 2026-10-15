@@ -1,0 +1,102 @@
+"""采集适配器基类（FR-006，v1.6 增量：B站/贴吧/百度资讯公开搜索真实抓取）。
+
+合规与稳定性约束：
+  - 只抓取无需登录即可见的公开搜索结果，不破解登录、签名、验证码；
+  - 低频轮询：每次请求间隔 settings.COLLECT_REQUEST_INTERVAL_SECONDS（默认 3s）；
+  - Cookie 等凭据从 backend/.env 读取（BILIBILI_COOKIE / BAIDU_COOKIE），不进代码与日志；
+  - 任一平台请求失败只告警并返回已抓到的部分，绝不阻塞入库链路。
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from abc import ABC, abstractmethod
+from datetime import datetime
+from typing import Any
+from urllib.parse import quote
+
+import requests
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.services.collect_service import RawPost
+
+logger = get_logger(__name__)
+
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def clean_html(text: str | None) -> str:
+    """去掉搜索结果里的 <em>/</em> 等高亮标签并压缩空白。"""
+    text = _TAG_RE.sub("", text or "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class BaseAdapter(ABC):
+    """适配器协议实现基类。
+
+    子类约定：
+      - `code`：适配器注册码（与 collect_adapter.code、yuqing_source.code 一致）；
+      - `name`：中文名；
+      - `fetch(params)`：返回 RawPost 列表；params 支持
+        keyword（搜索词，默认 COLLECT_KEYWORD）、maxPages（翻页上限）、since（增量起始）。
+    """
+
+    code: str = ""
+    name: str = ""
+
+    def __init__(self) -> None:
+        self.session = requests.Session()
+        self.session.headers.update({
+            "User-Agent": settings.COLLECT_USER_AGENT,
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        })
+
+    # ---------------------------------------------------------------- 参数
+
+    def keyword(self, params: dict[str, Any] | None) -> str:
+        return str((params or {}).get("keyword") or settings.COLLECT_KEYWORD).strip()
+
+    def max_pages(self, params: dict[str, Any] | None) -> int:
+        try:
+            return max(1, int((params or {}).get("maxPages") or settings.COLLECT_MAX_PAGES))
+        except (TypeError, ValueError):
+            return settings.COLLECT_MAX_PAGES
+
+    def polite_sleep(self) -> None:
+        time.sleep(max(0.5, float(settings.COLLECT_REQUEST_INTERVAL_SECONDS)))
+
+    # ---------------------------------------------------------------- 工具
+
+    @staticmethod
+    def make_post(
+        *,
+        title: str,
+        content: str,
+        author: str | None,
+        platform_code: str,
+        url: str | None,
+        publish_time: datetime | None,
+        likes: int = 0,
+        comments: int = 0,
+        shares: int = 0,
+    ) -> RawPost:
+        return RawPost(
+            title=clean_html(title)[:512],
+            content=clean_html(content)[:5000],
+            author=clean_html(author)[:128] or None,
+            platform_code=platform_code,
+            url=url,
+            publish_time=publish_time,
+            likes=max(0, int(likes or 0)),
+            comments=max(0, int(comments or 0)),
+            shares=max(0, int(shares or 0)),
+        )
+
+    @staticmethod
+    def encode_keyword(keyword: str) -> str:
+        return quote(keyword)
+
+    def warn(self, message: str, **extra: Any) -> None:
+        logger.warning(message, extra={"adapter": self.code, **extra})

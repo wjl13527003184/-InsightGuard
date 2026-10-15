@@ -1,0 +1,143 @@
+"""百度资讯搜索适配器：资讯搜索结果页解析（FR-006 v1.6）。
+
+接口：GET https://www.baidu.com/s?tn=news&word={keyword}&rn=20
+解析结果 h3 链接与摘要。百度风控较强，可能返回「百度安全验证」页面，
+可在 .env 配置 BAIDU_COOKIE（浏览器登录后的普通 Cookie）提升成功率。
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime
+from typing import Any
+from urllib.parse import quote
+
+from app.core.config import settings
+from app.core.logging import get_logger
+from app.services.adapters.base import BaseAdapter, clean_html
+
+logger = get_logger(__name__)
+
+SEARCH_URL = "https://www.baidu.com/s?tn=news&word={kw}&rn={rn}&pn={pn}"
+
+# 结果标题链接（资讯页 h3 内 a 标签）
+_RE_LINK = re.compile(r'<h3[^>]*>.*?<a[^>]+href="(http[^"]+)"[^>]*>(.*?)</a>.*?</h3>', re.S)
+# 结果块 c-author 里的「来源 + 时间」文本
+_RE_AUTHOR = re.compile(r'<p class="c-author[^"]*">(.*?)</p>', re.S)
+# 相对时间或绝对日期
+_RE_TIME = re.compile(r"(\d+\s*(?:分钟|小时|天)前|\d{4}[-年]\d{1,2}[-月]\d{1,2}日? \d{1,2}:\d{2})")
+
+
+def _parse_relative(text: str) -> datetime | None:
+    """解析「x小时前」等相对时间与「2026年10月15日 12:30」绝对时间。"""
+    text = text.strip()
+    match = re.match(r"(\d+)\s*(分钟|小时|天)前", text)
+    if match:
+        from datetime import timedelta
+
+        from app.core.timeutil import now
+
+        value = int(match.group(1))
+        unit = {"分钟": 60, "小时": 3600, "天": 86400}[match.group(2)]
+        return now() - timedelta(seconds=value * unit)
+    for fmt in ("%Y年%m月%d日 %H:%M", "%Y-%m-%d %H:%M", "%Y年%m月%d日"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+class BaiduNewsAdapter(BaseAdapter):
+    code = "baidu_news"
+    name = "百度资讯"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.session.headers.update({
+            "Referer": "https://www.baidu.com/",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        })
+        if settings.BAIDU_COOKIE:
+            self.session.headers["Cookie"] = settings.BAIDU_COOKIE
+
+    def _get_html(self, url: str, page: int, attempts: int = 6) -> str | None:
+        """带重试的抓取：百度会对新会话先返回 1~2 次跳转壳页，随 Cookie 沉积后放行。"""
+        for attempt in range(1, attempts + 1):
+            try:
+                resp = self.session.get(url, timeout=15)
+                resp.raise_for_status()
+            except Exception as exc:  # noqa: BLE001
+                self.warn("百度资讯请求失败", page=page + 1, attempt=attempt, error=str(exc))
+                return None
+            # 百度响应头常缺 charset，requests 误判编码导致风控页标题乱码、检测失效
+            resp.encoding = "utf-8"
+            html = resp.text
+            if "百度安全验证" in html or "wappass" in html:
+                self.warn(
+                    "百度触发风控（安全验证），建议在 .env 配置 BAIDU_COOKIE 后重试",
+                    page=page + 1,
+                )
+                return None
+            # 壳页特征：极短且无结果标题结构，等待后用同一会话重试
+            if "<h3" not in html:
+                time.sleep(2)
+                continue
+            return html
+        return None
+
+    def fetch(self, params: dict[str, Any] | None = None) -> list:
+        keyword = self.keyword(params)
+        pages = self.max_pages(params)
+        posts: list = []
+
+        for page in range(pages):
+            url = SEARCH_URL.format(kw=quote(keyword), rn=20, pn=page * 20)
+            html = self._get_html(url, page)
+            if html is None:
+                break
+
+            found = 0
+            for match in _RE_LINK.finditer(html):
+                link, title_html = match.group(1), match.group(2)
+                title = clean_html(title_html)
+                if not title:
+                    continue
+                # 结果块后的 c-author 摘要：来源名 + 相对/绝对时间
+                tail = html[match.end(): match.end() + 900]
+                author = None
+                publish_time = None
+                author_match = _RE_AUTHOR.search(tail)
+                if author_match:
+                    text = clean_html(author_match.group(1))
+                    text = re.sub(r"\d{4}[-年]\d{1,2}[-月]\d{1,2}日?[\s]*[\d:]*", "", text).strip("  ")
+                    author = text or None
+                time_match = _RE_TIME.search(tail)
+                if time_match:
+                    publish_time = _parse_relative(time_match.group(1))
+                posts.append(self.make_post(
+                    title=title,
+                    content=title,  # 标题即资讯要点；摘要块改版频繁，不强解析正文
+                    author=author,
+                    platform_code=self.code,
+                    url=link,
+                    publish_time=publish_time,
+                ))
+                found += 1
+
+            if found == 0:
+                self.warn("百度资讯结果解析为空（页面可能改版或被风控）", page=page + 1)
+                break
+            logger.info(
+                "百度资讯翻页完成",
+                extra={"adapter": self.code, "page": page + 1, "fetched": found},
+            )
+            if page < pages - 1:
+                self.polite_sleep()
+
+        logger.info(
+            "百度资讯抓取完成",
+            extra={"adapter": self.code, "keyword": keyword, "fetched": len(posts)},
+        )
+        return posts

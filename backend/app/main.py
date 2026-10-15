@@ -71,6 +71,15 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 预热失败不影响主流程
         logger.warning("语义模型预热跳过", extra={"error": str(exc)})
 
+    # 注册真实采集适配器（FR-006 v1.6：B站/贴吧/百度资讯）
+    try:
+        from app.services.adapters import register_all
+
+        codes = register_all()
+        logger.info("采集适配器已注册", extra={"codes": codes})
+    except Exception as exc:  # noqa: BLE001 - 注册失败不影响主流程
+        logger.warning("采集适配器注册失败", extra={"error": str(exc)})
+
     scheduler = None
     try:
         from app.tasks.scheduler import start_scheduler, stop_scheduler

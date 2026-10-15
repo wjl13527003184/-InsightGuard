@@ -82,6 +82,18 @@ class Settings(BaseSettings):
     EXPORT_MAX_ROWS: int = 200000
     BATCH_MAX_IDS: int = 500
 
+    # ---------- 采集适配器（FR-006 v1.6 增量）----------
+    # 只抓公开搜索结果；凭据一律从 .env 读取，不进代码与日志
+    COLLECT_KEYWORD: str = "广东白云学院"
+    COLLECT_MAX_PAGES: int = 2
+    COLLECT_REQUEST_INTERVAL_SECONDS: float = 3.0
+    COLLECT_USER_AGENT: str = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    )
+    BILIBILI_COOKIE: str = ""
+    BAIDU_COOKIE: str = ""
+
     # ---------- LLM（DeepSeek）----------
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"

@@ -1,8 +1,8 @@
 # yuqing-analysis-platform 规约（Spec）
 
-- **版本**：v1.5
+- **版本**：v1.6
 - **状态**：已生效
-- **最后更新**：2026-10-13
+- **最后更新**：2026-10-15
 - **来源**：原始需求「参考舆情监控系统-完整说明书，开发一个功能完善的舆情分析后台系统，数据库 127.0.0.1/root/123456/yuqingfenxi，包含采集接入、实时监控预警、情感分析、热点聚类、传播路径与影响力、趋势可视化、关键词与语义搜索、多维统计报表、用户权限与角色管理、操作日志与审计、系统配置与阈值、数据导出与报告生成；界面含数据看板、监控列表、分析详情、预警中心、报表中心、系统管理；响应式多终端；表结构预留扩展字段。」
 - **过程产物**：结构化提示词见 `specs/_structured-prompt-draft.md`；三轮评审建议 R-01～R-27 已全部采纳。
 
@@ -22,7 +22,7 @@
 
 **非目标（本期不做）**
 
-1. 不做真实全网爬虫与反爬突破，不接入微博/小红书官方付费 API（仅预留采集适配器接口与调度占位）。
+1. 不接入微博/小红书官方付费 API，不对微博、小红书做真实抓取（其适配器仍为占位）；不做反爬突破（签名破解、验证码识别、代理池）。B站/贴吧/百度资讯按 v1.6 增量实现「公开搜索结果」低频采集适配器，抓取失败时优雅降级不阻塞主链路。
 2. 不实现真实电话外呼与短信网关对接（短信/电话为配置项 + 本地 mock 发送 + 发送日志落库）。
 3. 不做多租户、跨组织隔离、计费与商业化能力。
 4. 不做移动原生 App（仅响应式 Web）。
@@ -342,6 +342,7 @@
 
 | 版本 | 日期 | 变更内容 | 触发来源 |
 | --- | --- | --- | --- |
+| v1.6 | 2026-10-15 | **新增需求：真实采集适配器（FR-006 增量）+ 主题切换为「广东白云学院」**。<br/>① **适配器实现**：新增 `app/services/adapters/`（`base.py` 统一基类 + `bilibili.py` / `tieba.py` / `baidu_news.py`），只抓取无需登录的公开搜索结果，支持翻页（`COLLECT_MAX_PAGES`，默认 2）与低频（`COLLECT_REQUEST_INTERVAL_SECONDS`，默认 3s），凭据（`BILIBILI_COOKIE` / `BAIDU_COOKIE`）从 `.env` 读取；B站含 WBI 签名与游客 buvid3 申请，百度含壳页重试与 UTF-8 编码修正（修复风控页标题乱码导致检测失效）。**实测边界**：B站未登录时搜索接口返回风控空响应（`v_voucher`），稳定使用需 `.env` 配置含 SESSDATA 的 Cookie；贴吧域名在当前部署网络不可达（超时）；百度对无 Cookie 的高频请求间歇性返回「百度安全验证」壳页，重试可部分恢复——三者均为优雅降级（告警 + 返回空结果），绝不阻塞请求链路；微博/小红书仍为占位（见非目标 1）。适配器在应用启动时经 `register_all()` 注册，可经 `POST /api/v1/collect/adapters/{code}/run` 触发，抓取结果走既有 `ingest_batch` 管线（负面过滤 / 打分 / 预警复用），`source_type='adapter'`；<br/>② **主题关键词**：新增幂等种子脚本 `scripts/seed_baiyun_keywords.py`——主体词「广东白云学院」（别名：广白,白云学院,广东白云）+ 29 个校园负面词 + 40 条规则（窗口 30 字、启用否定词识别），停用 init_db 预置的 4 个深大演示主体词，补充来源平台字典 `bilibili`/`baidu_news` 与三个适配器登记行；<br/>③ **模拟数据清理**：新增幂等脚本 `scripts/clear_demo_data.py`（支持 `--dry-run`），清除 `source_type='generate'` 的模拟舆情及全部衍生数据（倒排/分析/预警/发送日志/派单/传播/事件/聚类/预聚合），演示库已执行：清理 1258 条模拟舆情与 23 条旧验收残留；<br/>④ **历史数据导入验证**：新增 `scripts/make_sample_history.py`（44 行真实感样本）与 `scripts/import_history.py`（导入 + 打分/预警验证摘要）。实测：负面行 30/30 全部入库，正面行与噪声行 14/14 被 unmatched 过滤，触发预警 20 条（low 19 / mid 1），风险分 Top 为「食堂老鼠曝光 79 分」「饭菜异物 69 分」；样本中「一直不退费」被否定词识别正确过滤（机制符合设计，样本已修正文案）；<br/>⑤ 新增配置项：`COLLECT_KEYWORD`（默认广东白云学院）、`COLLECT_MAX_PAGES`、`COLLECT_REQUEST_INTERVAL_SECONDS`、`COLLECT_USER_AGENT`、`BILIBILI_COOKIE`、`BAIDU_COOKIE` | 用户新增需求（真实爬虫 + 广东白云学院主题） |
 | v1.5 | 2026-10-14 | **新增需求：模型配置管理（FR-052）**。① 新增 `sys_model` 表（`name` / `model_type` / `api_base` / `api_key` / `temperature` / `max_tokens` / `top_p` / `timeout_seconds` / `is_enabled` / `is_default` / `remark`），`api_key` 以 Fernet 加密落库、接口只回显掩码（NFR-008），`name` 逻辑唯一（软删除行不占用）；② 新增接口 `GET/POST /system/models`、`GET /system/models/types`、`PUT/DELETE /system/models/{id}`、`PUT /system/models/{id}/status`、`PUT /system/models/{id}/default`，统一 `/api/v1` 前缀与 `{code,message,data,traceId}` 响应体，鉴权码 `system:model`，写接口带乐观锁 `version` 与操作日志；**「当前使用」全局唯一**：设为当前会清空其它行，禁用/删除当前项后自动切换到其它启用项，有启用模型时保证必有一条当前使用（为空时不强造）；③ 新增前端「系统管理 → 模型配置」页面（列表 / 新增 / 编辑 / 删除 / 启停 / 设为当前，含筛选、空态与 768px 断点横向滚动）；④ 生成方式仍为 `init_db.py` 的 `create_all`（项目无 Alembic），不预置种子行，避免与「模型与灵敏度」的环境变量口径混淆；⑤ **未接入调用链路**：`llm.py` 仍按环境变量 `DEEPSEEK_*` 调用，本版交付配置管理本身，把「按 `sys_model` 解析接入参数」列为后续项 | 用户新增需求（模型配置界面） |
 | v1.4 | 2026-10-13 | 缺陷修复（承接 v1.3 遗留项）：**修复 `collect_service.build_rows` 平台归一化空操作**。新增 `normalize_platform()`：命中编码直接使用 → 命中中文名转成对应编码 → 未登记的自定义来源归入 `import`；`build_rows` 入参由 `platform_codes: set[str]` 改为 `platform_map: dict[str, str]`（编码 → 中文名），导入文件里的中文平台名不再被原样写入 `platform_code`。新增幂等运维脚本 `scripts/normalize_platform_codes.py`（支持 `--dry-run`）归一存量数据：同步重算 `dedup_hash`（指纹含平台编码，避免归一后重复导入被放行）、重算受影响事件的 `platform_count`、按需删除冲突预聚合行并重建 `yuqing_stat_daily`。演示库已执行：归一 21 条（`校园墙` → `campus_wall`）、删除 2 条冲突预聚合行并重建 208 行。验证：来源分布不再出现重复「校园墙」；按 `campus_wall` 筛选由 183 条修正为 216 条，返回行编码全部规范 | 交付验证（来源分布重复项与平台筛选失效） |
 | v1.3 | 2026-10-13 | 展示口径约定（不改变需求与验收标准、不改接口契约）：**舆情的「来源」在界面上一律展示 `yuqing_source.name` 中文名，接口仍返回 `platform_code`**，由前端 `usePlatformOptions` 统一映射（模块级单例缓存，优先复用筛选条件接口已返回的平台列表，避免重复请求；未命中字典时回落编码本身）。覆盖监控列表、看板最近舆情、看板「来源平台分布」与分析「来源平台风险概览」图表、传播图谱平台节点与平台分布、检索结果、详情抽屉、我的待办、归档中心、回收站、预警中心；报表与导出文件保持机器可读口径，仍输出 `platform_code`。**遗留缺陷（未在本版修复）**：`collect_service.build_rows` 的平台归一化分支为空操作（`platform_code = platform_raw or "import"` 被重复赋值，注释声称的「按中文名归一到编码、未登记归入导入来源」并未生效），导入文件里的中文平台名会被原样写入 `platform_code`；当前演示库中因此存在 21 条 `platform_code='校园墙'` 的记录，导致来源分布出现两个「校园墙」 | 交付验证（来源列可读性反馈） |
