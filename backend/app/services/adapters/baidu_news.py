@@ -35,6 +35,41 @@ _RE_AUTHOR = re.compile(r'<p class="c-author[^"]*">(.*?)</p>', re.S)
 # 相对时间或绝对日期
 _RE_TIME = re.compile(r"(\d+\s*(?:分钟|小时|天)前|\d{4}[-年]\d{1,2}[-月]\d{1,2}日? \d{1,2}:\d{2})")
 
+# 结果真实来源归一（v1.8）：百度只是搜索入口，结果实际来自各平台，
+# 按链接域名把 platform_code 归一到 yuqing_source 字典，避免「都显示百度」。
+# 顺序敏感：先匹配长域名；未命中的保留 baidu_news（百度域资讯/无法识别）。
+URL_PLATFORM_MAP: list[tuple[str, str]] = [
+    ("tieba.baidu.com", "tieba"),
+    ("zhidao.baidu.com", "zhidao"),
+    ("baike.baidu.com", "baike"),
+    ("baijiahao.baidu.com", "baijiahao"),
+    ("mbd.baidu.com", "baijiahao"),
+    ("mp.weixin.qq.com", "weixin"),
+    ("weibo.com", "weibo"),
+    ("weibo.cn", "weibo"),
+    ("zhihu.com", "zhihu"),
+    ("bilibili.com", "bilibili"),
+    ("xiaohongshu.com", "xiaohongshu"),
+    ("douyin.com", "douyin"),
+    (".gov.cn", "news_media"),
+    (".edu.cn", "news_media"),
+    ("thepaper.cn", "news_media"),
+    ("cnr.cn", "news_media"),
+    ("sina.com", "news_media"),
+    ("cfsn.cn", "news_media"),
+]
+
+
+def platform_of(url: str | None) -> str:
+    """按结果链接域名归一真实来源平台。"""
+    if not url:
+        return "baidu_news"
+    lower = url.lower()
+    for domain, code in URL_PLATFORM_MAP:
+        if domain in lower:
+            return code
+    return "baidu_news"
+
 
 def _parse_relative(text: str) -> datetime | None:
     """解析「x小时前」等相对时间与「2026年10月15日 12:30」绝对时间。"""
@@ -166,7 +201,7 @@ class BaiduNewsAdapter(BaseAdapter):
                         title=title,
                         content=title,  # 只存标题原文；严禁把搜索词注入正文参与匹配（会造成关键词误命中）
                         author=author,
-                        platform_code=self.code,
+                        platform_code=platform_of(link),  # v1.8：按链接域名归一真实来源
                         url=link,
                         publish_time=publish_time,
                     ))

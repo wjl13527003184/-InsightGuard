@@ -108,6 +108,12 @@ WHITELIST_EXTRA: list[tuple[str, str]] = [
 NEW_SOURCES: list[tuple[str, str, str, str]] = [
     ("bilibili", "B站", "social", "1.2"),
     ("baidu_news", "百度资讯", "media", "1.1"),
+    # v1.8：百度搜索结果的真实来源平台归一
+    ("baijiahao", "百家号", "media", "1.1"),
+    ("weixin", "微信公众号", "media", "1.2"),
+    ("zhidao", "百度知道", "forum", "1.0"),
+    ("baike", "百度百科", "official", "0.8"),
+    ("news_media", "新闻媒体", "media", "1.3"),
 ]
 
 # 已实现的真实采集适配器（code, name, class, cron）
