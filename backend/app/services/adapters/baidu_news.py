@@ -1,8 +1,8 @@
 """百度资讯搜索适配器：资讯搜索结果页解析（FR-006 v1.6）。
 
-接口：GET https://www.baidu.com/s?tn=news&word={keyword}&rn=20
-解析结果 h3 链接与摘要。百度风控较强，可能返回「百度安全验证」页面，
-可在 .env 配置 BAIDU_COOKIE（浏览器登录后的普通 Cookie）提升成功率。
+主入口：GET https://www.baidu.com/s?tn=news&word={keyword}&rn=20
+PC 端被风控时自动回落移动端：GET https://m.baidu.com/s?word={keyword}（实测风控更宽松）。
+解析结果 h3 链接与摘要。可在 .env 配置 BAIDU_COOKIE（浏览器登录后的普通 Cookie）提升成功率。
 """
 
 from __future__ import annotations
@@ -20,6 +20,11 @@ from app.services.adapters.base import BaseAdapter, clean_html
 logger = get_logger(__name__)
 
 SEARCH_URL = "https://www.baidu.com/s?tn=news&word={kw}&rn={rn}&pn={pn}"
+MOBILE_SEARCH_URL = "https://m.baidu.com/s?word={kw}&pn={pn}"
+MOBILE_UA = (
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+    "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+)
 
 # 结果标题链接（资讯页 h3 内 a 标签）
 _RE_LINK = re.compile(r'<h3[^>]*>.*?<a[^>]+href="(http[^"]+)"[^>]*>(.*?)</a>.*?</h3>', re.S)
@@ -64,6 +69,7 @@ class BaiduNewsAdapter(BaseAdapter):
 
     def _get_html(self, url: str, page: int, attempts: int = 6) -> str | None:
         """带重试的抓取：百度会对新会话先返回 1~2 次跳转壳页，随 Cookie 沉积后放行。"""
+        original_ua = self.session.headers.get("User-Agent")
         for attempt in range(1, attempts + 1):
             try:
                 resp = self.session.get(url, timeout=15)
@@ -74,7 +80,9 @@ class BaiduNewsAdapter(BaseAdapter):
             # 百度响应头常缺 charset，requests 误判编码导致风控页标题乱码、检测失效
             resp.encoding = "utf-8"
             html = resp.text
-            if "百度安全验证" in html or "wappass" in html:
+            # 注意：移动端正常页面会包含 wappass（百度 JS SDK 名），不能作为风控特征；
+            # 风控页特征：标题「百度安全验证」，或极短页面中出现「安全验证」
+            if "百度安全验证" in html or (len(html) < 4000 and "安全验证" in html):
                 self.warn(
                     "百度触发风控（安全验证），建议在 .env 配置 BAIDU_COOKIE 后重试",
                     page=page + 1,
@@ -87,14 +95,36 @@ class BaiduNewsAdapter(BaseAdapter):
             return html
         return None
 
+    def _fetch_html(self, url: str, page: int, mobile: bool = False) -> str | None:
+        """按入口类型设置 UA 后抓取，结束后还原。"""
+        original_ua = self.session.headers.get("User-Agent")
+        if mobile:
+            self.session.headers["User-Agent"] = MOBILE_UA
+        try:
+            return self._get_html(url, page)
+        finally:
+            if original_ua:
+                self.session.headers["User-Agent"] = original_ua
+
     def fetch(self, params: dict[str, Any] | None = None) -> list:
         keyword = self.keyword(params)
         pages = self.max_pages(params)
         posts: list = []
+        mobile_fallback = False
 
         for page in range(pages):
-            url = SEARCH_URL.format(kw=quote(keyword), rn=20, pn=page * 20)
-            html = self._get_html(url, page)
+            if mobile_fallback:
+                url = MOBILE_SEARCH_URL.format(kw=quote(keyword), pn=page * 10)
+                html = self._fetch_html(url, page, mobile=True)
+            else:
+                url = SEARCH_URL.format(kw=quote(keyword), rn=20, pn=page * 20)
+                html = self._get_html(url, page)
+                if html is None and page == 0:
+                    # PC 端被风控：回落移动端（实测风控更宽松）
+                    self.warn("PC 端不可用，回落移动端 m.baidu.com", page=page + 1)
+                    mobile_fallback = True
+                    url = MOBILE_SEARCH_URL.format(kw=quote(keyword), pn=0)
+                    html = self._fetch_html(url, page, mobile=True)
             if html is None:
                 break
 
