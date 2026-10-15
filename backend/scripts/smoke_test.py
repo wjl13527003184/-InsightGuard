@@ -8,17 +8,12 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 import httpx
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(BACKEND_DIR))
+from _bootstrap import bootstrap
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-except (AttributeError, ValueError):  # pragma: no cover
-    pass
+BACKEND_DIR = bootstrap()
 
 BASE = "http://127.0.0.1:8000"
 API = f"{BASE}/api/v1"

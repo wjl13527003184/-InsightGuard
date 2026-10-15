@@ -9,21 +9,13 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from datetime import time, timedelta
 from decimal import Decimal
-from pathlib import Path
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
+from _bootstrap import bootstrap
 
 # Windows 控制台默认 GBK，需切换到 UTF-8 才能正确输出中文与符号
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-except (AttributeError, ValueError):  # pragma: no cover
-    pass
+bootstrap(with_stderr=True)
 
 from sqlalchemy import create_engine, select, text  # noqa: E402
 

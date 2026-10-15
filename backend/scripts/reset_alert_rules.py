@@ -11,17 +11,9 @@
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
+from _bootstrap import bootstrap
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-if str(BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(BACKEND_DIR))
-
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
-except (AttributeError, ValueError):  # pragma: no cover
-    pass
+bootstrap()
 
 from app.db.session import SessionLocal  # noqa: E402
 from app.services import alert_service  # noqa: E402
