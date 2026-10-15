@@ -424,7 +424,19 @@ async function runAdapterNow(row: Record<string, any>) {
   try {
     const result = await collectApi.runAdapter(row.code)
     if (result.started) {
-      ElMessage.success(`「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，结果见采集任务列表`)
+      const ingested = result.ingested ?? 0
+      const unmatched = result.unmatched ?? 0
+      if (ingested > 0) {
+        ElMessage.success(
+          `「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，入库 ${ingested} 条` +
+          (result.alerts ? `，触发预警 ${result.alerts} 条` : '')
+        )
+      } else {
+        ElMessage.warning(
+          `「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，均未命中「主体词+负面词」，本次入库 0 条` +
+          (unmatched ? `（过滤 ${unmatched} 条）` : '')
+        )
+      }
     } else {
       ElMessage.warning(result.message || '该适配器未实现真实抓取')
     }

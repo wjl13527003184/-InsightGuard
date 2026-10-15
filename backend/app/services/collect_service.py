@@ -718,7 +718,17 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         task.processed = task.total
         task.status = "success" if not stats.failed else "partial"
         task.finished_at = now()
-    return {"code": adapter_code, "started": True, "taskId": task_id, "fetched": len(posts)}
+    # v1.9：返回入库/过滤明细，前端提示不再只显示抓取数（避免「抓了 314 条却没数据」的困惑）
+    return {
+        "code": adapter_code,
+        "started": True,
+        "taskId": task_id,
+        "fetched": len(posts),
+        "ingested": stats.inserted,
+        "unmatched": stats.unmatched,
+        "duplicated": stats.duplicated,
+        "alerts": stats.alerts,
+    }
 
 
 # ---------------------------------------------------------------- 模拟造数

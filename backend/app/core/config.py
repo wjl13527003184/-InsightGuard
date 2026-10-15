@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     # 只抓公开搜索结果；凭据一律从 .env 读取，不进代码与日志
     COLLECT_KEYWORD: str = "广东白云学院"
     # 负面探测词：普通搜索结果被官网占据，需用「主体词+负面词」组合才能搜到真实讨论
-    COLLECT_PROBE_WORDS: str = "投诉,曝光,乱收费,退费,虚假宣传,强制,拖欠,停水,停电,食品安全,吐槽,骗子"
+    COLLECT_PROBE_WORDS: str = "避雷,后悔,吐槽,劝退,差评,坑人,退学,乱收费,投诉,曝光,虚假宣传,强制"
     COLLECT_MAX_PAGES: int = 2
     COLLECT_REQUEST_INTERVAL_SECONDS: float = 3.0
     COLLECT_USER_AGENT: str = (
