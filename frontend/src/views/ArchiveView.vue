@@ -1,14 +1,8 @@
 <template>
   <div class="yq-page">
-    <div class="yq-page-header">
-      <div>
-        <h2 class="yq-page-title">归档中心</h2>
-        <p class="yq-page-desc">已闭环的处置工单 · 当前共 {{ total }} 条（只读）</p>
-      </div>
-      <div class="yq-toolbar">
-        <el-button size="small" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-      </div>
-    </div>
+    <PageHeader title="归档中心" :desc="`已闭环的处置工单 · 当前共 ${total} 条（只读）`">
+      <el-button size="small" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+    </PageHeader>
 
     <el-alert
       class="mb10"
@@ -97,6 +91,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
 
 import { dispatchApi } from '@/api'
+import PageHeader from '@/components/PageHeader.vue'
 import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import StatusTag from '@/components/StatusTag.vue'
@@ -148,15 +143,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.mb10 {
-  margin-bottom: 10px;
-}
-
-.cell-title {
-  font-weight: 600;
-  font-size: 13px;
-}
-
 @media (max-width: 768px) {
   .table-scroll {
     overflow-x: auto;

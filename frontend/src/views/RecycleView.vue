@@ -1,14 +1,8 @@
 <template>
   <div class="yq-page">
-    <div class="yq-page-header">
-      <div>
-        <h2 class="yq-page-title">回收站</h2>
-        <p class="yq-page-desc">软删除的负面舆情，可恢复 · 当前共 {{ total }} 条</p>
-      </div>
-      <div class="yq-toolbar">
-        <el-button size="small" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-      </div>
-    </div>
+    <PageHeader title="回收站" :desc="`软删除的负面舆情，可恢复 · 当前共 ${total} 条`">
+      <el-button size="small" :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+    </PageHeader>
 
     <el-alert
       class="mb10"
@@ -75,6 +69,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
 import { postApi } from '@/api'
+import PageHeader from '@/components/PageHeader.vue'
 import PagerBar from '@/components/PagerBar.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { usePlatformOptions } from '@/composables/usePlatformOptions'
@@ -108,15 +103,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.mb10 {
-  margin-bottom: 10px;
-}
-
-.cell-title {
-  font-weight: 600;
-  font-size: 13px;
-}
-
 .word-tags {
   display: inline-flex;
   flex-wrap: wrap;

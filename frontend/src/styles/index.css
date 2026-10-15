@@ -78,6 +78,23 @@ body {
   font-size: 12px;
 }
 
+/* ----------------------------------------------------------------
+   通用工具类：多视图复用的原子样式，统一在此定义，避免各视图重复声明
+   ---------------------------------------------------------------- */
+
+.mb10 {
+  margin-bottom: 10px;
+}
+
+.cell-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
 .yq-panel {
   background: var(--yq-panel);
   border: 1px solid var(--yq-border);

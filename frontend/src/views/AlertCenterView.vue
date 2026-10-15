@@ -732,23 +732,8 @@ onMounted(async () => {
   margin-top: 14px;
 }
 
-.mb10 {
-  margin-bottom: 10px;
-}
-
 .tip {
   margin-left: 10px;
-}
-
-.cell-title {
-  font-weight: 600;
-  font-size: 13px;
-}
-
-.channel-tags {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .channel-tags {
@@ -758,10 +743,6 @@ onMounted(async () => {
 }
 
 @media (max-width: 768px) {
-  .table-scroll {
-    overflow-x: auto;
-  }
-
   .table-scroll :deep(.el-table) {
     min-width: 900px;
   }

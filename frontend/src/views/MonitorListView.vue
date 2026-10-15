@@ -424,8 +424,8 @@ async function runAdapterNow(row: Record<string, any>) {
   try {
     const result = await collectApi.runAdapter(row.code)
     if (result.started) {
-      const ingested = result.ingested ?? 0
-      const unmatched = result.unmatched ?? 0
+      const ingested = Number(result.ingested ?? 0)
+      const unmatched = Number(result.unmatched ?? 0)
       if (ingested > 0) {
         ElMessage.success(
           `「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，入库 ${ingested} 条` +
