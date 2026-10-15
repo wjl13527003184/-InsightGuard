@@ -95,6 +95,8 @@ export const collectApi = {
   },
   adapters: () => request<Dict[]>({ url: '/collect/adapters' }),
   runAdapter: (code: string) => request<Dict>({ url: `/collect/adapters/${code}/run`, method: 'POST' }),
+  scheduleAdapter: (code: string, isEnabled: boolean) =>
+    request<Dict>({ url: `/collect/adapters/${code}/schedule`, method: 'PUT', data: { isEnabled } }),
   templates: () => request<Dict>({ url: '/collect/templates' }),
 }
 

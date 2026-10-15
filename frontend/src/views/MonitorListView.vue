@@ -9,6 +9,7 @@
       </div>
       <div class="yq-toolbar">
         <el-button v-if="userStore.can('collect:import')" :icon="Upload" @click="importVisible = true">批量导入</el-button>
+        <el-button v-if="userStore.can('collect:import')" :icon="Connection" @click="openCollectManager">采集管理</el-button>
         <el-button v-if="userStore.can('collect:generate')" :icon="MagicStick" @click="generateVisible = true">模拟造数</el-button>
         <el-button v-if="userStore.can('post:export')" :icon="Download" :loading="exporting" @click="exportPosts">
           导出明细
@@ -254,6 +255,53 @@
       </template>
     </el-dialog>
 
+    <!-- 采集管理弹窗 -->
+    <el-dialog v-model="collectManagerVisible" title="采集管理（爬虫）" width="720px">
+      <div class="yq-muted mb10">
+        「自动采集」开启后，调度器每 5 分钟巡检一次，按各适配器的调度周期自动抓取；
+        「立即采集」手动执行一次（含 LLM 语义复核，约 1~3 分钟）。来源会按结果链接归一为真实平台。
+      </div>
+      <el-table :data="adapters" v-loading="adaptersLoading" size="small">
+        <el-table-column prop="name" label="适配器" min-width="150" />
+        <el-table-column prop="code" label="编码" width="100" />
+        <el-table-column label="调度周期" width="110">
+          <template #default="{ row }">
+            <span class="yq-muted">{{ row.cronExpr || '手动' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="上次运行" min-width="170">
+          <template #default="{ row }">
+            <div>{{ row.lastRunAt || '从未运行' }}</div>
+            <el-tag v-if="row.lastStatus" :type="statusTagType(row.lastStatus)" size="small">{{ row.lastStatus }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="自动采集" width="90">
+          <template #default="{ row }">
+            <el-switch
+              :model-value="row.isEnabled"
+              :disabled="!row.registered"
+              @change="(val: any) => toggleAdapter(row, !!val)"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="100">
+          <template #default="{ row }">
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :disabled="!row.registered"
+              :loading="runningCode === row.code"
+              @click="runAdapterNow(row)"
+            >
+              立即采集
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="yq-muted mt10">「未注册」的适配器为占位（微博/小红书等本期未实现真实抓取），不可启停与触发。</div>
+    </el-dialog>
+
     <!-- 批量派单 -->
     <el-dialog v-model="batchDispatchVisible" title="批量派单" width="460px">
       <el-form label-width="90px">
@@ -283,7 +331,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
-import { Download, MagicStick, RefreshLeft, Search, Upload, UploadFilled } from '@element-plus/icons-vue'
+import { Connection, Download, MagicStick, RefreshLeft, Search, Upload, UploadFilled } from '@element-plus/icons-vue'
 
 import { collectApi, dispatchApi, postApi } from '@/api'
 import PagerBar from '@/components/PagerBar.vue'
@@ -348,6 +396,50 @@ const tasks = ref<Record<string, any>[]>([])
 
 const generateForm = reactive({ count: 200, daySpan: 14, negativeRatio: 0.7, subjectId: null as number | null, synchronous: true })
 const dispatchForm = reactive({ dept: '后勤部', priority: 'normal', remark: '' })
+
+// ---- 采集管理（爬虫）----
+const collectManagerVisible = ref(false)
+const adaptersLoading = ref(false)
+const runningCode = ref('')
+const adapters = ref<Record<string, any>[]>([])
+
+async function openCollectManager() {
+  collectManagerVisible.value = true
+  adaptersLoading.value = true
+  try {
+    adapters.value = await collectApi.adapters()
+  } finally {
+    adaptersLoading.value = false
+  }
+}
+
+async function toggleAdapter(row: Record<string, any>, enabled: boolean) {
+  const updated = await collectApi.scheduleAdapter(row.code, enabled)
+  row.isEnabled = updated.isEnabled
+  ElMessage.success(enabled ? `已开启「${row.name}」定时自动采集（${row.cronExpr}）` : `已停用「${row.name}」定时自动采集`)
+}
+
+async function runAdapterNow(row: Record<string, any>) {
+  runningCode.value = row.code
+  try {
+    const result = await collectApi.runAdapter(row.code)
+    if (result.started) {
+      ElMessage.success(`「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，结果见采集任务列表`)
+    } else {
+      ElMessage.warning(result.message || '该适配器未实现真实抓取')
+    }
+    await openCollectManager()
+  } finally {
+    runningCode.value = ''
+  }
+}
+
+function statusTagType(status: string) {
+  if (status === 'success') return 'success'
+  if (status === 'failed') return 'danger'
+  if (status === 'running') return 'primary'
+  return 'info'
+}
 
 function buildParams(): Record<string, unknown> {
   const params: Record<string, unknown> = {

@@ -88,6 +88,25 @@ def _rebuild_propagation() -> None:
         logger.info("传播图批量重建完成", extra={"events": built})
 
 
+def _run_due_adapters() -> None:
+    """巡检到期的采集适配器并投入线程池执行（v1.9 定时自动采集）。
+
+    到期判定见 collect_service._adapter_is_due：启用 + 已注册 + 距上次运行
+    超过 cron 间隔 + 上一次运行已结束。执行本身异步，不阻塞调度器。
+    """
+    from app.services import collect_service
+    from app.tasks import executor
+
+    try:
+        codes = collect_service.due_adapter_codes()
+    except Exception:  # noqa: BLE001
+        logger.exception("采集适配器巡检失败")
+        return
+    for code in codes:
+        executor.submit(collect_service.run_adapter_task, code)
+        logger.info("适配器定时采集已提交", extra={"adapter": code})
+
+
 def _scan_alerts_for_recent() -> None:
     """对最近入库但尚无预警记录的高分舆情补发预警（防止导入时通道异常导致漏报）。"""
     from sqlalchemy import select
@@ -138,6 +157,8 @@ def start_scheduler() -> BackgroundScheduler:
                       max_instances=1, coalesce=True)
     scheduler.add_job(_scan_alerts_for_recent, "interval", minutes=max(5, interval * 2),
                       id="scan_alerts", max_instances=1, coalesce=True)
+    scheduler.add_job(_run_due_adapters, "interval", minutes=5,
+                      id="run_due_adapters", max_instances=1, coalesce=True)
     scheduler.add_job(_rebuild_propagation, "cron", hour=2, minute=30, id="rebuild_propagation")
     scheduler.add_job(_purge_logs, "cron", hour=3, minute=10, id="purge_logs")
 

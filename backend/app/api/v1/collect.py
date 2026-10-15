@@ -143,6 +143,26 @@ def run_adapter(
     return ok(result)
 
 
+class ScheduleIn(BaseModel):
+    isEnabled: bool = Field(description="true 启用定时自动采集 / false 停用")
+
+
+@router.put("/collect/adapters/{code}/schedule", summary="启用/停用适配器定时自动采集")
+def schedule_adapter(
+    code: str,
+    payload: ScheduleIn,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("collect:import"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = collect_service.set_adapter_enabled(db, code, payload.isEnabled)
+    audit.record(
+        db, module="collect", action="adapter:schedule", user=user, target_type="collect_adapter",
+        target_id=code, after={"isEnabled": payload.isEnabled}, request=request,
+    )
+    return ok(row)
+
+
 @router.get("/collect/templates", summary="导入模板字段说明")
 def templates(
     _: Annotated[CurrentUser, Depends(require_permission("collect:import"))],

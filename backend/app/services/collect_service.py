@@ -127,6 +127,21 @@ def register_adapter(adapter: CollectAdapter) -> None:
     _ADAPTERS[adapter.code] = adapter
 
 
+def adapter_to_dict(row) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "code": row.code,
+        "adapterClass": row.adapter_class,
+        "cronExpr": row.cron_expr,
+        "isEnabled": bool(row.is_enabled),
+        "registered": row.code in _ADAPTERS,
+        "lastRunAt": row.last_run_at.strftime("%Y-%m-%d %H:%M:%S") if row.last_run_at else None,
+        "lastStatus": row.last_status,
+        "note": row.note,
+    }
+
+
 def list_adapters() -> list[dict[str, Any]]:
     from app.models.task import CollectAdapter as CollectAdapterModel
 
@@ -134,21 +149,108 @@ def list_adapters() -> list[dict[str, Any]]:
         rows = db.execute(
             select(CollectAdapterModel).where(CollectAdapterModel.deleted_at.is_(None))
         ).scalars().all()
-        return [
-            {
-                "id": row.id,
-                "name": row.name,
-                "code": row.code,
-                "adapterClass": row.adapter_class,
-                "cronExpr": row.cron_expr,
-                "isEnabled": bool(row.is_enabled),
-                "registered": row.code in _ADAPTERS,
-                "lastRunAt": row.last_run_at.strftime("%Y-%m-%d %H:%M:%S") if row.last_run_at else None,
-                "lastStatus": row.last_status,
-                "note": row.note,
-            }
-            for row in rows
-        ]
+        return [adapter_to_dict(row) for row in rows]
+
+
+def get_adapter_row(db: Session, code: str) -> CollectAdapter | None:
+    from app.models.task import CollectAdapter as CollectAdapterModel
+
+    return db.execute(
+        select(CollectAdapterModel).where(
+            CollectAdapterModel.code == code, CollectAdapterModel.deleted_at.is_(None)
+        )
+    ).scalar_one_or_none()
+
+
+def set_adapter_enabled(db: Session, code: str, enabled: bool) -> dict[str, Any]:
+    """启用/停用适配器的定时自动采集（v1.9）。仅影响调度器巡检，不影响手动触发。"""
+    row = get_adapter_row(db, code)
+    if row is None:
+        raise E.not_found("采集适配器不存在")
+    row.is_enabled = 1 if enabled else 0
+    db.commit()
+    db.refresh(row)
+    return adapter_to_dict(row)
+
+
+def _cron_interval_minutes(cron_expr: str | None) -> int:
+    """把调度表达式解析为最小间隔分钟数（v1.9 简化口径）。
+
+    支持 `*/N * * * *`（每 N 分钟）；`M * * * *`（每小时第 M 分钟）与其余
+    无法解析的表达式一律按 60 分钟兜底。
+    """
+    text = (cron_expr or "").strip()
+    if not text:
+        return 60
+    fields = text.split()
+    if not fields:
+        return 60
+    first = fields[0]
+    if first.startswith("*/"):
+        try:
+            return max(1, int(first[2:]))
+        except ValueError:
+            return 60
+    return 60
+
+
+def _adapter_is_due(row) -> bool:
+    """判断适配器是否到期可跑：启用 + 已注册 + 距上次运行超过 cron 间隔 + 无进行中的运行。"""
+    if not row.is_enabled or row.code not in _ADAPTERS:
+        return False
+    current = now()
+    if row.last_status == "running" and row.last_run_at:
+        # 防重叠：进行中且未超时（30 分钟）则跳过；超时视为上次异常遗留，允许重跑
+        if (current - row.last_run_at).total_seconds() < 30 * 60:
+            return False
+    if row.last_run_at is None:
+        return True
+    minutes = _cron_interval_minutes(row.cron_expr)
+    return (current - row.last_run_at).total_seconds() >= minutes * 60
+
+
+def due_adapter_codes() -> list[str]:
+    """返回本轮到期需要执行的适配器编码（供调度器巡检调用）。"""
+    from app.models.task import CollectAdapter as CollectAdapterModel
+
+    with session_scope() as db:
+        rows = db.execute(
+            select(CollectAdapterModel).where(
+                CollectAdapterModel.deleted_at.is_(None), CollectAdapterModel.is_enabled == 1
+            )
+        ).scalars().all()
+        return [row.code for row in rows if _adapter_is_due(row)]
+
+
+def run_adapter_task(code: str) -> dict[str, Any]:
+    """调度器线程池中执行一次适配器采集，并回写 last_run_at / last_status。"""
+    with session_scope() as db:
+        row = get_adapter_row(db, code)
+        if row is None:
+            return {"code": code, "started": False, "message": "适配器不存在"}
+        if row.last_status == "running" and row.last_run_at and \
+                (now() - row.last_run_at).total_seconds() < 30 * 60:
+            return {"code": code, "started": False, "message": "上一次运行尚未结束，跳过"}
+        row.last_run_at = now()
+        row.last_status = "running"
+        db.commit()
+    try:
+        result = submit_adapter_fetch(code)
+        status = "success" if result.get("started") else "skipped"
+    except Exception as exc:  # noqa: BLE001 - 调度执行失败必须留痕且不能拖垮调度器
+        logger.exception("适配器定时采集失败", extra={"adapter": code})
+        with session_scope() as db:
+            row = get_adapter_row(db, code)
+            if row is not None:
+                row.last_status = "failed"
+                db.commit()
+        return {"code": code, "started": False, "message": str(exc)[:200]}
+    with session_scope() as db:
+        row = get_adapter_row(db, code)
+        if row is not None:
+            row.last_status = status
+            db.commit()
+    return result
 
 
 # ---------------------------------------------------------------- 解析
