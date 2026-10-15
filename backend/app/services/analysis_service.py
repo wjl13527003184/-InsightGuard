@@ -52,15 +52,22 @@ SYSTEM_PROMPT = (
 def build_prompt(post: YuqingPost, rule: ScoreResult, match: MatchOutcome | None) -> str:
     matched = "、".join(rule.signals.get("负面词") or []) or "无"
     return (
-        "请对下面这条校园负面舆情进行复核，输出 JSON：\n"
-        '{"riskScore": 0-100 整数, "emotionLevel": "愤怒|不满|失望|中性", '
+        "请对下面这条疑似校园负面舆情进行复核，输出 JSON：\n"
+        '{"isNegative": true/false——正文是否确实表达了针对主体的负面情绪、负面影响或负面事实，'
+        '"notNegativeReason": "isNegative 为 false 时必填，20 字内说明（如：疑问求助/正面语境/与主体无关/客观陈述）", '
+        '"riskScore": 0-100 整数, "emotionLevel": "愤怒|不满|失望|中性", '
         '"negativeLevel": "轻微抱怨|明显投诉|重大危机", '
         '"negativeSummary": "不超过 60 字的负面核心句", '
         '"dispatchSuggestion": "不超过 120 字的处置建议", '
         '"riskDimensions": {"传播风险":0-10, "影响范围":0-10, "处置紧急度":0-10}}\n\n'
-        f"{_LEVEL_RULE}\n规则引擎初判：风险分 {rule.risk_score}，等级 {rule.negative_level}，"
-        f"情绪 {rule.emotion_level}，命中负面词：{matched}。\n"
-        "若你认为规则初判合理，请保持同一结论；仅在确有依据时调整。\n\n"
+        f"{_LEVEL_RULE}\n"
+        "判定标准（严格口径，宁缺毋滥）：\n"
+        "1. 疑问/求助/咨询帖（问是否存在、怎么样、有没有）不是负面断言，isNegative=false；\n"
+        "2. 命中的负面词处于正面语境（如「宿舍曝光…四人间超爽」里的「曝光」）时 isNegative=false；\n"
+        "3. 官网、百科、招生简章、通知公告等中性信息 isNegative=false；\n"
+        "4. 只有明确表达不满、投诉、损害、风险的事实或情绪才算负面。\n"
+        f"规则引擎初判：风险分 {rule.risk_score}，等级 {rule.negative_level}，"
+        f"情绪 {rule.emotion_level}，命中负面词：{matched}（关键词命中不等于负面，请按语义复核）。\n\n"
         f"平台：{post.platform_code}\n作者：{post.author or '未知'}\n"
         f"标题：{post.title}\n正文：{post.content[:800]}\n"
         f"互动数据：点赞 {post.likes} / 评论 {post.comments} / 转发 {post.shares}"
@@ -68,7 +75,11 @@ def build_prompt(post: YuqingPost, rule: ScoreResult, match: MatchOutcome | None
 
 
 def _sanitize_llm_result(data: dict[str, Any], rule: ScoreResult) -> dict[str, Any]:
-    """校验 LLM 输出，非法字段一律回落规则结果（EDGE-015）。"""
+    """校验 LLM 输出，非法字段一律回落规则结果（EDGE-015）。
+
+    v1.7 严格口径：LLM 明确判定 isNegative=false（非负面）时，强制压分为
+    观察级（≤20，低于预警线 50），摘要记录判定原因，避免关键词误命中触发预警。
+    """
     result: dict[str, Any] = {
         "risk_score": rule.risk_score,
         "emotion_level": rule.emotion_level,
@@ -77,6 +88,17 @@ def _sanitize_llm_result(data: dict[str, Any], rule: ScoreResult) -> dict[str, A
         "dispatch_suggestion": None,
         "dimensions": rule.dimensions,
     }
+    is_negative = data.get("isNegative")
+    if is_negative is False:
+        not_negative_reason = str(data.get("notNegativeReason") or "LLM 判定非负面").strip()
+        result["risk_score"] = min(rule.risk_score, 20)
+        result["emotion_level"] = "中性"
+        result["negative_level"] = LEVEL_MINOR
+        result["negative_summary"] = f"非负面（{not_negative_reason}）：{(rule.negative_summary or '')[:40]}"
+        result["dispatch_suggestion"] = (
+            f"LLM 复核判定非负面（{not_negative_reason}），纳入观察，无需处置。"
+        )
+        return result
     try:
         score = int(data.get("riskScore", rule.risk_score))
         result["risk_score"] = max(0, min(100, score))

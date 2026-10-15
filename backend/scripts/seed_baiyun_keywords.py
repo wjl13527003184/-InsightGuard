@@ -35,7 +35,7 @@ from sqlalchemy import select, update  # noqa: E402
 from app.core.config import settings, validate_runtime_config  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
-from app.models import CollectAdapter, MonitorKeywordRule, MonitorNegativeWord, MonitorSubject, YuqingSource  # noqa: E402
+from app.models import CollectAdapter, MonitorKeywordRule, MonitorNegativeWord, MonitorSubject, MonitorWhitelist, YuqingSource  # noqa: E402
 from app.services.matcher import invalidate_matcher  # noqa: E402
 
 # ---------------------------------------------------------------- 主题定义
@@ -83,6 +83,26 @@ NEW_NEGATIVE_WORDS: list[tuple[str, str, str]] = [
 
 # 演示主体词（init_db 预置）整体停用，仅保留广东白云学院主题
 DEMO_SUBJECT_PREFIX = ("深大食堂", "深圳大学热水", "深大校车", "深大选课系统")
+
+# 白名单补充（v1.7）：正面语境词，出现即豁免所在句的负面命中
+WHITELIST_EXTRA: list[tuple[str, str]] = [
+    ("超爽", "正面表达"),
+    ("很爽", "正面表达"),
+    ("舒服", "正面表达"),
+    ("不错", "正面表达"),
+    ("挺好", "正面表达"),
+    ("很好", "正面表达"),
+    ("干净", "正面表达"),
+    ("整洁", "正面表达"),
+    ("实惠", "正面表达"),
+    ("方便", "正面表达"),
+    ("贴心", "正面表达"),
+    ("表扬", "正面表达"),
+    ("点赞", "正面表达"),
+    ("支持", "正面表达"),
+    ("推荐报考", "正面表达"),
+    ("欢迎报考", "正面表达"),
+]
 
 # 补充来源平台（code, name, type, weight）
 NEW_SOURCES: list[tuple[str, str, str, str]] = [
@@ -185,6 +205,18 @@ def seed(db, dry_run: bool) -> None:
         print(f"[OK] 关键词规则：新增 {added_rules} 条（主体 × 全部启用负面词，窗口 30 字）")
     else:
         print(f"[dry-run] 将为主体挂接 {len(word_rows)} 条规则")
+
+    # 3.5 白名单补充
+    for phrase, reason in WHITELIST_EXTRA:
+        row = db.execute(
+            select(MonitorWhitelist).where(
+                MonitorWhitelist.phrase == phrase, MonitorWhitelist.deleted_at.is_(None)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            if not dry_run:
+                db.add(MonitorWhitelist(phrase=phrase, reason=reason, is_enabled=1))
+            print(f"[OK] 白名单：新增 {phrase}")
 
     # 4. 停用演示主体词
     for word in DEMO_SUBJECT_PREFIX:

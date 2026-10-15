@@ -164,7 +164,7 @@ class BaiduNewsAdapter(BaseAdapter):
                         publish_time = _parse_relative(time_match.group(1))
                     posts.append(self.make_post(
                         title=title,
-                        content=f"{query} {title}",  # 搜索词携带上下文，辅助匹配窗口判定
+                        content=title,  # 只存标题原文；严禁把搜索词注入正文参与匹配（会造成关键词误命中）
                         author=author,
                         platform_code=self.code,
                         url=link,

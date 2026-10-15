@@ -31,6 +31,12 @@ SENTENCE_SPLIT = re.compile(r"[。！？!?；;\n\r\t]+")
 NEGATION_CHARS = ("不", "没", "无", "别", "未", "莫", "勿", "非")
 #: 否定窗口长度
 NEGATION_WINDOW = 3
+#: 疑问句特征（保守集：提问是寻求信息，不是负面断言——FR-008 v1.7 增强）。
+#: 注意不收录「什么/怎么样/怎么办」等词，避免误杀「吃的什么东西那么难吃」类真抱怨。
+INTERROGATIVE_PATTERN = re.compile(
+    r"[？?]\s*$|[吗嘛]\s*[？?。！!]?\s*$|^(请问|求助|咨询|求问|想知道)|"
+    r"是否存在|有没有|是不是"
+)
 
 DEFAULT_SENSE_LEVEL = 2
 
@@ -278,6 +284,10 @@ class KeywordMatcher:
                             continue
 
                     context = text[span[0]:span[1]]
+                    # 疑问句抑制：提问是寻求信息，不构成负面断言（v1.7 增强）
+                    if INTERROGATIVE_PATTERN.search(context):
+                        suppressed.append(f"疑问句:{rule.negative_word}")
+                        continue
                     if any(phrase and phrase in context for phrase in self.global_whitelist):
                         suppressed.append(f"白名单:{rule.negative_word}")
                         continue
