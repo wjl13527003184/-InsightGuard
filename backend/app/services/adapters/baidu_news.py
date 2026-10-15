@@ -1,8 +1,10 @@
-"""百度资讯搜索适配器：资讯搜索结果页解析（FR-006 v1.6）。
+"""百度资讯搜索适配器：搜索结果页解析（FR-006 v1.6）。
 
 主入口：GET https://www.baidu.com/s?tn=news&word={keyword}&rn=20
 PC 端被风控时自动回落移动端：GET https://m.baidu.com/s?word={keyword}（实测风控更宽松）。
-解析结果 h3 链接与摘要。可在 .env 配置 BAIDU_COOKIE（浏览器登录后的普通 Cookie）提升成功率。
+搜索策略：主体词 + 「主体词×负面探测词」组合（COLLECT_PROBE_WORDS）——实测直接搜
+「广东白云学院」的结果页被官网/百科占据，抓不到真实讨论；组合探测词才能命中舆情内容。
+可在 .env 配置 BAIDU_COOKIE（浏览器登录后的普通 Cookie）提升成功率。
 """
 
 from __future__ import annotations
@@ -26,9 +28,9 @@ MOBILE_UA = (
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 )
 
-# 结果标题链接（资讯页 h3 内 a 标签）
+# 结果标题链接（h3 内 a 标签；PC 与移动端结构通用）
 _RE_LINK = re.compile(r'<h3[^>]*>.*?<a[^>]+href="(http[^"]+)"[^>]*>(.*?)</a>.*?</h3>', re.S)
-# 结果块 c-author 里的「来源 + 时间」文本
+# PC 端结果块 c-author 里的「来源 + 时间」文本
 _RE_AUTHOR = re.compile(r'<p class="c-author[^"]*">(.*?)</p>', re.S)
 # 相对时间或绝对日期
 _RE_TIME = re.compile(r"(\d+\s*(?:分钟|小时|天)前|\d{4}[-年]\d{1,2}[-月]\d{1,2}日? \d{1,2}:\d{2})")
@@ -67,9 +69,8 @@ class BaiduNewsAdapter(BaseAdapter):
         if settings.BAIDU_COOKIE:
             self.session.headers["Cookie"] = settings.BAIDU_COOKIE
 
-    def _get_html(self, url: str, page: int, attempts: int = 6) -> str | None:
-        """带重试的抓取：百度会对新会话先返回 1~2 次跳转壳页，随 Cookie 沉积后放行。"""
-        original_ua = self.session.headers.get("User-Agent")
+    def _get_html(self, url: str, page: int, attempts: int = 4) -> str | None:
+        """带重试的抓取：百度会对新会话先返回跳转壳页，随 Cookie 沉积后放行。"""
         for attempt in range(1, attempts + 1):
             try:
                 resp = self.session.get(url, timeout=15)
@@ -84,11 +85,11 @@ class BaiduNewsAdapter(BaseAdapter):
             # 风控页特征：标题「百度安全验证」，或极短页面中出现「安全验证」
             if "百度安全验证" in html or (len(html) < 4000 and "安全验证" in html):
                 self.warn(
-                    "百度触发风控（安全验证），建议在 .env 配置 BAIDU_COOKIE 后重试",
+                    "百度触发风控（安全验证），建议更新 .env 中的 BAIDU_COOKIE",
                     page=page + 1,
                 )
                 return None
-            # 壳页特征：极短且无结果标题结构，等待后用同一会话重试
+            # 壳页特征：无结果标题结构，等待后用同一会话重试
             if "<h3" not in html:
                 time.sleep(2)
                 continue
@@ -106,68 +107,85 @@ class BaiduNewsAdapter(BaseAdapter):
             if original_ua:
                 self.session.headers["User-Agent"] = original_ua
 
-    def fetch(self, params: dict[str, Any] | None = None) -> list:
+    def _queries(self, params: dict[str, Any] | None) -> list[str]:
+        """构造搜索词列表：主体词 + 「主体词×负面探测词」组合。
+
+        实测直接搜「广东白云学院」的结果页被官网/百科占据，抓不到真实讨论；
+        组合探测词（如「广东白云学院 投诉」）才能命中舆情内容。
+        params 支持 keywords（JSON 数组）覆盖默认策略。
+        """
+        custom = (params or {}).get("keywords")
+        if isinstance(custom, list) and custom:
+            return [str(k).strip() for k in custom if str(k).strip()]
         keyword = self.keyword(params)
+        probes = [w.strip() for w in settings.COLLECT_PROBE_WORDS.split(",") if w.strip()]
+        return [keyword] + [f"{keyword} {w}" for w in probes]
+
+    def fetch(self, params: dict[str, Any] | None = None) -> list:
         pages = self.max_pages(params)
         posts: list = []
         mobile_fallback = False
+        seen_urls: set[str] = set()
 
-        for page in range(pages):
-            if mobile_fallback:
-                url = MOBILE_SEARCH_URL.format(kw=quote(keyword), pn=page * 10)
-                html = self._fetch_html(url, page, mobile=True)
-            else:
-                url = SEARCH_URL.format(kw=quote(keyword), rn=20, pn=page * 20)
-                html = self._get_html(url, page)
-                if html is None and page == 0:
-                    # PC 端被风控：回落移动端（实测风控更宽松）
-                    self.warn("PC 端不可用，回落移动端 m.baidu.com", page=page + 1)
-                    mobile_fallback = True
-                    url = MOBILE_SEARCH_URL.format(kw=quote(keyword), pn=0)
+        for query in self._queries(params):
+            for page in range(pages):
+                if mobile_fallback:
+                    url = MOBILE_SEARCH_URL.format(kw=quote(query), pn=page * 10)
                     html = self._fetch_html(url, page, mobile=True)
-            if html is None:
-                break
+                else:
+                    url = SEARCH_URL.format(kw=quote(query), rn=20, pn=page * 20)
+                    html = self._get_html(url, page)
+                    if html is None and page == 0:
+                        # PC 端被风控：回落移动端（实测风控更宽松）
+                        self.warn("PC 端不可用，回落移动端 m.baidu.com", page=page + 1)
+                        mobile_fallback = True
+                        url = MOBILE_SEARCH_URL.format(kw=quote(query), pn=0)
+                        html = self._fetch_html(url, page, mobile=True)
+                if html is None:
+                    break
 
-            found = 0
-            for match in _RE_LINK.finditer(html):
-                link, title_html = match.group(1), match.group(2)
-                title = clean_html(title_html)
-                if not title:
-                    continue
-                # 结果块后的 c-author 摘要：来源名 + 相对/绝对时间
-                tail = html[match.end(): match.end() + 900]
-                author = None
-                publish_time = None
-                author_match = _RE_AUTHOR.search(tail)
-                if author_match:
-                    text = clean_html(author_match.group(1))
-                    text = re.sub(r"\d{4}[-年]\d{1,2}[-月]\d{1,2}日?[\s]*[\d:]*", "", text).strip("  ")
-                    author = text or None
-                time_match = _RE_TIME.search(tail)
-                if time_match:
-                    publish_time = _parse_relative(time_match.group(1))
-                posts.append(self.make_post(
-                    title=title,
-                    content=title,  # 标题即资讯要点；摘要块改版频繁，不强解析正文
-                    author=author,
-                    platform_code=self.code,
-                    url=link,
-                    publish_time=publish_time,
-                ))
-                found += 1
+                found = 0
+                for match in _RE_LINK.finditer(html):
+                    link, title_html = match.group(1), match.group(2)
+                    title = clean_html(title_html)
+                    if not title or link in seen_urls:
+                        continue
+                    # 结果块后的 c-author 摘要：来源名 + 相对/绝对时间
+                    tail = html[match.end(): match.end() + 900]
+                    author = None
+                    publish_time = None
+                    author_match = _RE_AUTHOR.search(tail)
+                    if author_match:
+                        text = clean_html(author_match.group(1))
+                        text = re.sub(r"\d{4}[-年]\d{1,2}[-月]\d{1,2}日?[\s]*[\d:]*", "", text).strip("  ")
+                        author = text or None
+                    time_match = _RE_TIME.search(tail)
+                    if time_match:
+                        publish_time = _parse_relative(time_match.group(1))
+                    posts.append(self.make_post(
+                        title=title,
+                        content=f"{query} {title}",  # 搜索词携带上下文，辅助匹配窗口判定
+                        author=author,
+                        platform_code=self.code,
+                        url=link,
+                        publish_time=publish_time,
+                    ))
+                    seen_urls.add(link)
+                    found += 1
 
-            if found == 0:
-                self.warn("百度资讯结果解析为空（页面可能改版或被风控）", page=page + 1)
-                break
-            logger.info(
-                "百度资讯翻页完成",
-                extra={"adapter": self.code, "page": page + 1, "fetched": found},
-            )
-            if page < pages - 1:
-                self.polite_sleep()
+                if found == 0:
+                    self.warn("百度资讯结果解析为空（页面可能改版或被风控）", page=page + 1)
+                    break
+                logger.info(
+                    "百度资讯翻页完成",
+                    extra={"adapter": self.code, "keyword": query, "page": page + 1, "fetched": found},
+                )
+                if page < pages - 1:
+                    self.polite_sleep()
+            self.polite_sleep()
 
         logger.info(
             "百度资讯抓取完成",
-            extra={"adapter": self.code, "keyword": keyword, "fetched": len(posts)},
+            extra={"adapter": self.code, "queries": len(self._queries(params)), "fetched": len(posts)},
         )
         return posts
