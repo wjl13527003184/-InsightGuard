@@ -58,6 +58,19 @@ class BaseAdapter(ABC):
     def keyword(self, params: dict[str, Any] | None) -> str:
         return str((params or {}).get("keyword") or settings.COLLECT_KEYWORD).strip()
 
+    def probe_queries(self, params: dict[str, Any] | None) -> list[str]:
+        """构造搜索词列表：主体词 + 「主体词×负面探测词」组合（v1.9）。
+
+        实测直接搜主体词的结果被官方内容占据，组合负面探测词才能命中真实讨论；
+        params 支持 keywords（数组）覆盖默认策略。
+        """
+        custom = (params or {}).get("keywords")
+        if isinstance(custom, list) and custom:
+            return [str(item).strip() for item in custom if str(item).strip()]
+        keyword = self.keyword(params)
+        probes = [w.strip() for w in settings.COLLECT_PROBE_WORDS.split(",") if w.strip()]
+        return [keyword] + [f"{keyword} {w}" for w in probes]
+
     def max_pages(self, params: dict[str, Any] | None) -> int:
         try:
             return max(1, int((params or {}).get("maxPages") or settings.COLLECT_MAX_PAGES))

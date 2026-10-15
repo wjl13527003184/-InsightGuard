@@ -98,9 +98,9 @@ class BilibiliAdapter(BaseAdapter):
     # ---------------------------------------------------------------- 抓取
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
-        keyword = self.keyword(params)
         pages = self.max_pages(params)
         posts: list = []
+        seen: set[str] = set()
         self._ensure_buvid()
         try:
             img_key, sub_key = self._get_wbi_key()
@@ -108,57 +108,71 @@ class BilibiliAdapter(BaseAdapter):
             self.warn("B站 WBI 密钥获取失败，本次返回空结果", error=str(exc))
             return posts
 
-        for page in range(1, pages + 1):
-            query = {
-                "search_type": "video",
-                "keyword": keyword,
-                "order": "pubdate",  # 按发布时间倒序，便于增量
-                "page": page,
-            }
-            try:
-                resp = self.session.get(
-                    SEARCH_URL, params=self._sign(query, img_key, sub_key), timeout=10
-                )
-                data = resp.json()
-            except Exception as exc:  # noqa: BLE001
-                self.warn("B站搜索请求失败", page=page, error=str(exc))
-                break
+        for keyword in self.probe_queries(params):
+            for page in range(1, pages + 1):
+                query = {
+                    "search_type": "video",
+                    "keyword": keyword,
+                    "order": "pubdate",  # 按发布时间倒序，便于增量
+                    "page": page,
+                }
+                try:
+                    resp = self.session.get(
+                        SEARCH_URL, params=self._sign(query, img_key, sub_key), timeout=10
+                    )
+                    data = resp.json()
+                except Exception as exc:  # noqa: BLE001
+                    self.warn("B站搜索请求失败", keyword=keyword, page=page, error=str(exc))
+                    break
 
-            if data.get("code") != 0:
-                # -412 风控 / -404 等：低频与 Cookie 可缓解，明确留痕
-                self.warn("B站搜索返回异常", page=page, code=data.get("code"), msg=data.get("message"))
-                break
+                if data.get("code") != 0:
+                    # -412 风控 / -404 等：低频与 Cookie 可缓解，明确留痕
+                    self.warn(
+                        "B站搜索返回异常", keyword=keyword, page=page,
+                        code=data.get("code"), msg=data.get("message"),
+                    )
+                    break
 
-            data_inner = data.get("data") or {}
-            result = data_inner.get("result") or []
-            if not result and data_inner.get("v_voucher"):
-                self.warn(
-                    "B站风控拦截（v_voucher）：未登录状态搜索被限流，"
-                    "请在 .env 配置 BILIBILI_COOKIE（浏览器登录后的完整 Cookie，需含 SESSDATA）后重试",
-                    page=page,
-                )
-                break
-            for item in result:
-                pubdate = item.get("pubdate")
-                posts.append(self.make_post(
-                    title=item.get("title", ""),
-                    content=f"{item.get('title', '')} {item.get('description', '')}",
-                    author=item.get("author"),
-                    platform_code=self.code,
-                    url=item.get("arcurl"),
-                    publish_time=(
-                        datetime.fromtimestamp(int(pubdate), tz=timezone.utc).replace(tzinfo=None)
-                        if pubdate else None
-                    ),
-                    comments=item.get("review"),
-                    likes=item.get("like"),
-                    shares=item.get("video_review"),
-                ))
-            if page < pages:
-                self.polite_sleep()
+                data_inner = data.get("data") or {}
+                result = data_inner.get("result") or []
+                if not result and data_inner.get("v_voucher"):
+                    self.warn(
+                        "B站风控拦截（v_voucher）：未登录状态搜索被限流，"
+                        "请在 .env 配置 BILIBILI_COOKIE（浏览器登录后的完整 Cookie，需含 SESSDATA）后重试",
+                        keyword=keyword,
+                    )
+                    break
+                for item in result:
+                    bvid = str(item.get("bvid") or item.get("arcurl") or "")
+                    if bvid and bvid in seen:
+                        continue
+                    if bvid:
+                        seen.add(bvid)
+                    pubdate = item.get("pubdate")
+                    posts.append(self.make_post(
+                        title=item.get("title", ""),
+                        content=f"{item.get('title', '')} {item.get('description', '')}",
+                        author=item.get("author"),
+                        platform_code=self.code,
+                        url=item.get("arcurl"),
+                        publish_time=(
+                            datetime.fromtimestamp(int(pubdate), tz=timezone.utc).replace(tzinfo=None)
+                            if pubdate else None
+                        ),
+                        comments=item.get("review"),
+                        likes=item.get("like"),
+                        shares=item.get("video_review"),
+                    ))
+                if page < pages:
+                    self.polite_sleep()
+            self.polite_sleep()
 
         logger.info(
             "B站抓取完成",
-            extra={"adapter": self.code, "keyword": keyword, "fetched": len(posts)},
+            extra={
+                "adapter": self.code,
+                "queries": len(self.probe_queries(params)),
+                "fetched": len(posts),
+            },
         )
         return posts

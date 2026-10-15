@@ -56,52 +56,58 @@ class TiebaAdapter(BaseAdapter):
     name = "贴吧"
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
-        keyword = self.keyword(params)
         pages = self.max_pages(params)
         posts: list = []
+        seen: set[str] = set()
 
-        for page in range(pages):
-            url = SEARCH_URL.format(kw=quote(keyword), pn=page * 20)
-            try:
-                resp = self.session.get(url, timeout=10)
-                resp.raise_for_status()
-            except Exception as exc:  # noqa: BLE001
-                self.warn("贴吧搜索请求失败", page=page + 1, error=str(exc))
-                break
+        for keyword in self.probe_queries(params):
+            for page in range(pages):
+                url = SEARCH_URL.format(kw=quote(keyword), pn=page * 20)
+                try:
+                    resp = self.session.get(url, timeout=10)
+                    resp.raise_for_status()
+                except Exception as exc:  # noqa: BLE001
+                    self.warn("贴吧搜索请求失败", keyword=keyword, page=page + 1, error=str(exc))
+                    break
 
-            html = resp.text
-            if "百度安全验证" in html:
-                self.warn("贴吧触发风控（百度安全验证），请降低频率或稍后重试", page=page + 1)
-                break
+                html = resp.text
+                if "百度安全验证" in html:
+                    self.warn("贴吧触发风控（百度安全验证），请降低频率或稍后重试", page=page + 1)
+                    break
 
-            found = 0
-            for link, title, rest in _RE_BLOCK.findall(html):
-                content_match = _RE_CONTENT.search(rest)
-                content = content_match.group(1) if content_match else title
-                author_match = _RE_AUTHOR.search(rest)
-                date_match = _RE_DATE.search(rest)
-                posts.append(self.make_post(
-                    title=title,
-                    content=content or title,
-                    author=unquote(author_match.group(1)) if author_match else None,
-                    platform_code=self.code,
-                    url=f"https://tieba.baidu.com{link.split('?')[0]}",
-                    publish_time=_parse_date(date_match.group(1)) if date_match else None,
-                ))
-                found += 1
+                found = 0
+                for link, title, rest in _RE_BLOCK.findall(html):
+                    post_url = f"https://tieba.baidu.com{link.split('?')[0]}"
+                    if post_url in seen:
+                        continue
+                    seen.add(post_url)
+                    content_match = _RE_CONTENT.search(rest)
+                    content = content_match.group(1) if content_match else title
+                    author_match = _RE_AUTHOR.search(rest)
+                    date_match = _RE_DATE.search(rest)
+                    posts.append(self.make_post(
+                        title=title,
+                        content=content or title,
+                        author=unquote(author_match.group(1)) if author_match else None,
+                        platform_code=self.code,
+                        url=post_url,
+                        publish_time=_parse_date(date_match.group(1)) if date_match else None,
+                    ))
+                    found += 1
 
-            if found == 0:
-                self.warn("贴吧结果解析为空（页面可能改版）", page=page + 1)
-                break
-            logger.info(
-                "贴吧翻页完成",
-                extra={"adapter": self.code, "page": page + 1, "fetched": found},
-            )
-            if page < pages - 1:
-                self.polite_sleep()
+                if found == 0:
+                    self.warn("贴吧结果解析为空（页面可能改版）", keyword=keyword, page=page + 1)
+                    break
+                logger.info(
+                    "贴吧翻页完成",
+                    extra={"adapter": self.code, "keyword": keyword, "page": page + 1, "fetched": found},
+                )
+                if page < pages - 1:
+                    self.polite_sleep()
+            self.polite_sleep()
 
         logger.info(
             "贴吧抓取完成",
-            extra={"adapter": self.code, "keyword": keyword, "fetched": len(posts)},
+            extra={"adapter": self.code, "queries": len(self.probe_queries(params)), "fetched": len(posts)},
         )
         return posts
