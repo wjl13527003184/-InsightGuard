@@ -112,7 +112,8 @@ class YuqingAnalysis(EntityMixin, Base):
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary(4096), nullable=True, comment="float32 向量")
     embedding_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
     dispatch_suggestion: Mapped[str | None] = mapped_column(Text, nullable=True, comment="AI 处置建议")
-    model_version: Mapped[str] = mapped_column(String(32), default="rule", nullable=False, comment="llm/rule/rule-fallback")
+    #: LLM 复核成功时记录实际模型名（如 deepseek-flash）；否则为 rule-fallback / rule
+    model_version: Mapped[str] = mapped_column(String(32), default="rule", nullable=False, comment="模型名/rule/rule-fallback")
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     is_false_positive: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
     false_positive_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

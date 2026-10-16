@@ -31,8 +31,8 @@
 
     <div v-if="answer" class="answer">
       <div class="answer-head">
-        <el-tag size="small" :type="answer.modelVersion === 'llm' ? 'success' : 'info'" effect="plain">
-          {{ answer.modelVersion === 'llm' ? 'DeepSeek 增强' : '规则模式' }}
+        <el-tag size="small" :type="isLlmAnswer ? 'success' : 'info'" effect="plain">
+          {{ isLlmAnswer ? `DeepSeek 增强（${answer.modelVersion}）` : '规则模式' }}
         </el-tag>
         <span class="yq-muted">{{ answer.answeredAt }}</span>
       </div>
@@ -54,7 +54,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
 import { aiApi } from '@/api'
@@ -69,6 +69,12 @@ const activeTemplate = ref('')
 const loading = ref(false)
 const answer = ref<Record<string, any> | null>(null)
 const llmEnabled = ref(false)
+
+/** `modelVersion` 为 rule / rule-fallback 时是规则侧结果，其余为 LLM 实际模型名。 */
+const isLlmAnswer = computed(() => {
+  const version = String(answer.value?.modelVersion ?? '')
+  return version !== '' && version !== 'rule' && version !== 'rule-fallback'
+})
 
 async function loadTemplates() {
   try {

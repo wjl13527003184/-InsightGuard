@@ -30,7 +30,7 @@
             :is-archived="detail.isArchived"
           />
           <el-tag size="small" type="info" effect="plain" class="ml8">
-            分析模型：{{ detail.modelVersion || '-' }}
+            分析模型：{{ modelVersionLabel(detail.modelVersion) }}
           </el-tag>
           <el-link v-if="detail.url" type="primary" :href="detail.url" target="_blank" class="ml8">原文链接</el-link>
         </el-descriptions-item>
@@ -306,6 +306,19 @@ const dimensions = computed(() => {
 
 function alertType(level: string) {
   return level === 'high' ? 'danger' : level === 'mid' ? 'warning' : 'primary'
+}
+
+/**
+ * `model_version` 取值口径：rule（未启用 LLM）/ rule-fallback（LLM 异常回落），
+ * 其余为 LLM 复核成功时记录的真实模型名（如 deepseek-flash），此处写明具体模型。
+ */
+function modelVersionLabel(version?: string | null) {
+  if (!version) return '-'
+  if (version === 'rule') return '规则引擎（未启用 LLM）'
+  if (version === 'rule-fallback') return '规则引擎（LLM 降级回落）'
+  // 旧口径占位值：v1.10 前只在 LLM 复核成功时写死 'llm'，未记录具体模型
+  if (version === 'llm') return 'LLM 复核（历史记录未记录具体模型）'
+  return `${version}（LLM 复核）`
 }
 
 async function load() {

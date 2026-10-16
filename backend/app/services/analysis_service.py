@@ -180,10 +180,11 @@ def analyze(
     want_llm = use_llm and mode != "speed" and config_service.llm_enhance_enabled(db)
     if want_llm:
         if llm.available():
-            data = llm.chat_json(build_prompt(post, rule, match), system=SYSTEM_PROMPT)
+            data, used_model = llm.chat_json_with_model(build_prompt(post, rule, match), system=SYSTEM_PROMPT)
             if data:
                 final = _sanitize_llm_result(data, rule)
-                model_version = llm.MODEL_LLM
+                # 记录真实模型名（如 deepseek-flash），详情页据此写明所用模型
+                model_version = llm.format_model_version(used_model)
             else:
                 model_version = llm.MODEL_RULE_FALLBACK
         else:

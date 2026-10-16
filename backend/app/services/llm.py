@@ -27,7 +27,26 @@ MODEL_RULE = "rule"
 MODEL_RULE_FALLBACK = "rule-fallback"
 MODEL_LLM = "llm"
 
+#: `yuqing_analysis.model_version` 列宽（VARCHAR(32)），模型名超出即截断
+MODEL_VERSION_MAX_LENGTH = 32
+#: 规则侧取值：非这两个值即代表 LLM 复核成功（此时存的是真实模型名）
+RULE_MODEL_VERSIONS = frozenset({MODEL_RULE, MODEL_RULE_FALLBACK})
+
 _JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
+
+
+def format_model_version(model: str | None) -> str:
+    """把 LLM 实际调用的模型名写入 `model_version`（详情页据此写明「用的哪个模型」）。
+
+    例：`deepseek-flash`。模型名缺失时回落默认配置，超长按列宽截断。
+    """
+    name = (model or settings.DEEPSEEK_MODEL or MODEL_LLM).strip()
+    return name[:MODEL_VERSION_MAX_LENGTH] or MODEL_LLM
+
+
+def is_llm_version(version: str | None) -> bool:
+    """判断 `model_version` 是否代表 LLM 复核成功（非 rule / rule-fallback 即为具体模型名）。"""
+    return bool(version) and version not in RULE_MODEL_VERSIONS
 
 
 @dataclass
@@ -179,19 +198,38 @@ def chat(
     )
 
 
-def chat_json(prompt: str, *, system: str | None = None) -> dict[str, Any] | None:
-    """要求模型返回 JSON 对象；解析失败即视为降级（EDGE-015）。"""
-    result = chat(prompt, system=system, json_mode=True, temperature=0.1)
-    if not result.ok or not result.content:
-        return None
+def _extract_json(content: str) -> dict[str, Any] | None:
+    """把模型输出解析为 JSON 对象；解析失败返回 None（调用方按降级处理）。"""
     try:
-        return json.loads(result.content)
+        return json.loads(content)
     except json.JSONDecodeError:
-        match = _JSON_BLOCK.search(result.content)
+        match = _JSON_BLOCK.search(content)
         if match:
             try:
                 return json.loads(match.group(0))
             except json.JSONDecodeError:
                 pass
-    logger.warning("LLM 返回内容无法解析为 JSON，已降级", extra={"preview": result.content[:120]})
+    logger.warning("LLM 返回内容无法解析为 JSON，已降级", extra={"preview": content[:120]})
     return None
+
+
+def chat_json_with_model(
+    prompt: str, *, system: str | None = None
+) -> tuple[dict[str, Any] | None, str | None]:
+    """要求模型返回 JSON 对象，并回传实际调用的模型名。
+
+    返回 `(解析结果, 模型名)`；解析失败时为 `(None, None)`，调用方据此标注 `rule-fallback`。
+    """
+    result = chat(prompt, system=system, json_mode=True, temperature=0.1)
+    if not result.ok or not result.content:
+        return None, None
+    data = _extract_json(result.content)
+    if data is None:
+        return None, None
+    return data, result.model or settings.DEEPSEEK_MODEL
+
+
+def chat_json(prompt: str, *, system: str | None = None) -> dict[str, Any] | None:
+    """要求模型返回 JSON 对象；解析失败即视为降级（EDGE-015）。"""
+    data, _ = chat_json_with_model(prompt, system=system)
+    return data

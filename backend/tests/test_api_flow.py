@@ -478,7 +478,8 @@ def test_ai_ask_fallback(client, admin_token):
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert data["answer"]
-    assert data["modelVersion"] in {"llm", "rule", "rule-fallback"}
+    # 规则侧为 rule / rule-fallback；LLM 成功时记录真实模型名（如 deepseek-flash）
+    assert data["modelVersion"] not in {"", "llm"}
 
 
 def test_configs_secret_masked(client, admin_token):

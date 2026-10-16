@@ -1,8 +1,8 @@
 # yuqing-analysis-platform 规约（Spec）
 
-- **版本**：v1.9
+- **版本**：v1.10
 - **状态**：已生效
-- **最后更新**：2026-10-15
+- **最后更新**：2026-10-16
 - **来源**：原始需求「参考舆情监控系统-完整说明书，开发一个功能完善的舆情分析后台系统，数据库 127.0.0.1/root/123456/yuqingfenxi，包含采集接入、实时监控预警、情感分析、热点聚类、传播路径与影响力、趋势可视化、关键词与语义搜索、多维统计报表、用户权限与角色管理、操作日志与审计、系统配置与阈值、数据导出与报告生成；界面含数据看板、监控列表、分析详情、预警中心、报表中心、系统管理；响应式多终端；表结构预留扩展字段。」
 - **过程产物**：结构化提示词见 `specs/_structured-prompt-draft.md`；三轮评审建议 R-01～R-27 已全部采纳。
 
@@ -64,7 +64,7 @@
 | FR-013 | 用户可以将舆情软删除并移入回收站，支持在回收站内恢复；软删除数据不参与任何统计与预警 | Must | 评审建议 R-15 / R-03 |
 | FR-014 | 用户可以撤销误报标记，撤销后该条重新计入统计并恢复其处置状态 | Must | 评审建议 R-03 / R-15 |
 | FR-015 | 系统对入库舆情输出情感极性（正/中/负）、情绪强度（愤怒/不满/失望/中性）、负面等级（轻微抱怨/明显投诉/重大危机）、风险分（0-100，clamp）与负面核心句摘要 | Must | 原始需求 M5 |
-| FR-016 | 系统在 LLM 超时、限流、无 Key 或返回结构非法时自动降级为规则打分，并在分析结果中标注 `model_version`（如 `rule-fallback`） | Must | 评审建议 R-07 |
+| FR-016 | 系统在 LLM 超时、限流、无 Key 或返回结构非法时自动降级为规则打分，并在分析结果中标注 `model_version`：LLM 复核成功时记录**实际调用的模型名**（如 `deepseek-flash`），降级为规则时标注 `rule-fallback`，未启用 LLM 时为 `rule`；详情页「分析模型」按此写明具体模型 | Must | 评审建议 R-07 / 用户反馈（模型标注不具体） |
 | FR-017 | 用户可以将舆情标记为误报，误报数据进入反馈池、不计入统计，其已产生的预警记录被标记为「已撤回」 | Must | 说明书 2.3.2/2.4.4 / R-03 |
 | FR-018 | 系统可以按时间窗执行热点话题聚类，生成话题簇（名称、关键词、热度值、样本数、趋势方向） | Must | 原始需求 M6 |
 | FR-019 | 聚类以异步任务执行并返回 `task_id`，用户可轮询任务进度与结果，任务失败可重试 | Must | 原始需求 M6 / R-06 |
@@ -137,7 +137,7 @@
 | `yuqing_source` | id / name / code / type / weight / is_enabled | BIGINT / VARCHAR(64) / VARCHAR(32) / VARCHAR(32) / DECIMAL(4,2) / TINYINT | code 唯一 | 校园墙/微博/贴吧/小红书/官方/导入 |
 | `yuqing_post` | id / event_id / title / content / author / author_id / platform_code / url / publish_time / collect_time / likes / comments / shares / subject_id / matched_rule_id / matched_words / source_type / collect_task_id / dedup_hash | BIGINT / VARCHAR(64) / VARCHAR(512) / TEXT / VARCHAR(128) / VARCHAR(128) / VARCHAR(32) / VARCHAR(512) / DATETIME / DATETIME / INT / INT / INT / BIGINT / BIGINT / VARCHAR(512) / VARCHAR(16) / BIGINT / CHAR(40) | 索引 `(deleted_at, publish_time)`、`(deleted_at, risk 关联)`、`dedup_hash` 唯一、FULLTEXT `ft_post(title, content) WITH PARSER ngram` | `dedup_hash` 防重复导入；`source_type`：import/generate/adapter |
 | `yuqing_post_term` | id / post_id / term / field / pos | BIGINT / BIGINT / VARCHAR(64) / VARCHAR(16) / INT | 索引 `(term, post_id)` | 自建倒排表（FR-026 备选/命中统计） |
-| `yuqing_analysis` | id / post_id / polarity / polarity_score / emotion_level / negative_level / risk_score / risk_dimension_json / negative_summary / cluster_id / spread_trend / spread_score / event_id / embedding / embedding_model / dispatch_suggestion / model_version / analyzed_at / is_false_positive / false_positive_by / false_positive_at / is_archived | BIGINT / BIGINT / VARCHAR(8) / DECIMAL(5,2) / VARCHAR(16) / VARCHAR(16) / TINYINT / JSON / VARCHAR(512) / BIGINT / VARCHAR(16) / DECIMAL(5,2) / VARCHAR(64) / VARBINARY(4096) / VARCHAR(64) / TEXT / VARCHAR(32) / DATETIME / TINYINT / BIGINT / DATETIME / TINYINT | post_id 唯一、索引 `(risk_score DESC, analyzed_at DESC)`、`(cluster_id)`、`(is_false_positive, negative_level)` | `polarity`：pos/neu/neg；`ext_json` 预留 |
+| `yuqing_analysis` | id / post_id / polarity / polarity_score / emotion_level / negative_level / risk_score / risk_dimension_json / negative_summary / cluster_id / spread_trend / spread_score / event_id / embedding / embedding_model / dispatch_suggestion / model_version / analyzed_at / is_false_positive / false_positive_by / false_positive_at / is_archived | BIGINT / BIGINT / VARCHAR(8) / DECIMAL(5,2) / VARCHAR(16) / VARCHAR(16) / TINYINT / JSON / VARCHAR(512) / BIGINT / VARCHAR(16) / DECIMAL(5,2) / VARCHAR(64) / VARBINARY(4096) / VARCHAR(64) / TEXT / VARCHAR(32) / DATETIME / TINYINT / BIGINT / DATETIME / TINYINT | post_id 唯一、索引 `(risk_score DESC, analyzed_at DESC)`、`(cluster_id)`、`(is_false_positive, negative_level)` | `polarity`：pos/neu/neg；`model_version`：LLM 复核成功=实际模型名（如 `deepseek-flash`）/ `rule-fallback` / `rule`；`ext_json` 预留 |
 | `yuqing_event` | id / name / subject_id / platform_count / post_count / first_seen_at / last_seen_at / peak_risk_score / status | BIGINT / VARCHAR(255) / BIGINT / INT / INT / DATETIME / DATETIME / TINYINT / VARCHAR(16) | 索引 `(subject_id, last_seen_at)` | FR-049 事件归并，静默期与聚类共用 |
 | `yuqing_cluster` | id / event_id / name / keywords / heat / sample_count / window_start / window_end / trend / algorithm / run_task_id | BIGINT / VARCHAR(64) / VARCHAR(255) / VARCHAR(512) / DECIMAL(10,2) / INT / DATETIME / DATETIME / VARCHAR(16) / VARCHAR(32) / VARCHAR(64) | 索引 `(window_start, window_end)` | trend：up/flat/down |
 | `yuqing_propagation_node` | id / event_id / post_id / node_type / node_key / node_name / platform_code / influence_score / is_kol / depth | BIGINT / VARCHAR(64) / BIGINT / VARCHAR(16) / VARCHAR(128) / VARCHAR(128) / VARCHAR(32) / DECIMAL(8,2) / TINYINT / INT | 索引 `(event_id)`、`(is_kol, influence_score DESC)` | node_type：platform/author |
@@ -201,7 +201,7 @@
 | `GET /posts/{id}/propagation` | depth, minInfluence | 节点 + 边 + KOL 列表 + 平台分布 + 扩散趋势 | 200 无节点返回空态；404 舆情不存在 |
 | `POST /posts/{id}/embedding` | — | 生成结果（embedding_model 标注） | 503 模型不可用 |
 | `GET /search` | q, mode=keyword\|semantic, 过滤条件, topK | 结果列表（关键词模式含高亮；语义模式含相似度分） | 400 q 为空或超长；503 向量模型不可用（语义模式降级提示） |
-| `GET /ai/ask` | question, template | answer, references[], modelVersion | 200 LLM 不可用时返回规则化统计摘要 |
+| `GET /ai/ask` | question, template | answer, references[], modelVersion（LLM 成功为实际模型名，否则 `rule` / `rule-fallback`） | 200 LLM 不可用时返回规则化统计摘要 |
 | `GET /alerts` | level, status, 时间, dutyUserId | 预警分页列表 | 400 参数非法 |
 | `PUT /alerts/{id}/ack` | remark | 更新后的预警 | 409 状态非法；403 非值班人 |
 | `GET /alerts/{id}/notifications` | — | 各渠道发送记录（含 is_simulated） | 404 |
@@ -277,7 +277,7 @@
 | EDGE-012 | 同一事件并发触发两次预警 | 唯一索引 + 原子 upsert 保证仅一条记录发送成功，另一条返回「静默期内已报警」 | 评审建议 C-4 |
 | EDGE-013 | 静默期内风险等级升高（如 60 → 92） | 允许补发一次更高级别通知，并更新 `alert_record.level` | 评审建议 C-4 / FR-029 |
 | EDGE-014 | 当日无值班人 | 通知兜底接收人（`is_backup=1` 或超级管理员），并在发送记录中标注兜底 | 评审建议 R-02 |
-| EDGE-015 | DeepSeek 超时（>10s）/429/无 API Key/返回非 JSON | 降级规则打分，`model_version='rule-fallback'`，入库不阻塞，前端显示「AI 增强未启用」 | 评审建议 B-4 / C-7 |
+| EDGE-015 | DeepSeek 超时（>10s）/429/无 API Key/返回非 JSON | 降级规则打分，`model_version='rule-fallback'`（LLM 成功时则记录实际模型名），入库不阻塞，前端显示「AI 增强未启用」 | 评审建议 B-4 / C-7 |
 | EDGE-016 | 库中 0 条舆情 | 看板卡片显示 0，图表显示空态占位文案，接口返回空数组而非报错 | 评审建议 C-8 |
 | EDGE-017 | 未维护任何关键词即导入数据 | 全部记录记为「未命中」不入库，返回提示「请先配置主体词与负面词」 | 评审建议 C-8 |
 | EDGE-018 | 聚类样本低于最小阈值（默认 10 条） | 不生成簇，任务返回「样本不足」提示而非空簇 | 评审建议 C-8 |
@@ -300,7 +300,7 @@
 ## 9. 验收标准
 
 - **AC-001**（对应 FR-003/FR-008/FR-026）：Given 管理员已登录且已配置主体词「深大食堂」与负面词「难吃」，When 上传一份含正负混合内容的 CSV（含正例「深大食堂很好吃」与负例「深大食堂难吃」），Then 仅负例入库，接口返回成功/失败条数与行级错误明细，且「不难吃」等否定表达不入库。
-- **AC-002**（对应 FR-015/FR-016）：Given 一条新入库舆情，When 分析流程完成，Then 详情页展示风险分、负面等级、情绪强度、负面摘要与 `model_version`；当 LLM 不可用时 `model_version` 为 `rule-fallback` 且仍返回完整结果。
+- **AC-002**（对应 FR-015/FR-016）：Given 一条新入库舆情，When 分析流程完成，Then 详情页展示风险分、负面等级、情绪强度、负面摘要与「分析模型」；LLM 复核成功时「分析模型」显示实际模型名（如 `deepseek-flash`），当 LLM 不可用时 `model_version` 为 `rule-fallback`（界面显示「规则引擎（LLM 降级回落）」）且仍返回完整结果。
 - **AC-003**（对应 FR-028～FR-031/EDGE-009/EDGE-012）：Given 一条风险分 85 的舆情，When 触发预警，Then 生成 1 条 `alert_record`（等级为短信档）与对应 `alert_send_log`（标注 `is_simulated`）；同事件 30 分钟内再次触发不再新增记录；风险分 90 的舆情按最高档同时产生电话、短信、邮件三条发送记录。
 - **AC-004**（对应 FR-023/NFR-001/NFR-002）：Given 库中已有 1 万条舆情，When 分析员打开数据看板，Then 全部图表、概览卡片与最近舆情列表在 2 秒内渲染完成，列表接口 P95 < 500ms。
 - **AC-005**（对应 FR-041/FR-043）：Given 处置人收到派单，When 将工单状态更新为「已回复」并归档，Then 监控列表状态同步、`dispatch_timeline` 新增记录，`sys_operation_log` 记录操作人、时间与变更前后值。
@@ -342,6 +342,7 @@
 
 | 版本 | 日期 | 变更内容 | 触发来源 |
 | --- | --- | --- | --- |
+| v1.10 | 2026-10-16 | **展示口径细化（FR-016 / AC-002 / EDGE-015 措辞细化，`model_version` 取值扩展，接口契约字段名不变）**：详情页「分析模型」此前只显示占位值 `llm`，无法看出用的哪个模型。① 后端：`llm.py` 新增 `format_model_version()` / `is_llm_version()` 与 `chat_json_with_model()`（返回解析结果 + 实际调用模型名，`chat_json()` 改为其薄封装、行为不变）；`analysis_service.analyze` 与 `ai_service.ask` 在 LLM 成功时把 `yuqing_analysis.model_version` 写为**真实模型名**（当前 `deepseek-flash`，长度按列宽 VARCHAR(32) 截断），降级仍为 `rule-fallback`、未启用 LLM 为 `rule`；② 前端：详情抽屉「分析模型」按口径渲染为 `deepseek-flash（LLM 复核）` / `规则引擎（LLM 降级回落）` / `规则引擎（未启用 LLM）`，AI 问答标签改为「DeepSeek 增强（模型名）」（判定由 `=== 'llm'` 改为排除规则侧取值）；③ 存量数据：新增幂等运维脚本 `scripts/normalize_model_version.py`（支持 `--dry-run`）把历史 `model_version='llm'` 回填为当前配置模型名，演示库已执行：13 条 `llm` → `deepseek-flash`；④ 验证：真实调用返回 `raw_model=deepseek-flash` 且落库值一致；`pytest tests/test_api_flow.py -k "ai_ask or posts"` 通过（另有两项既有失败与本次无关：`test_import_negative_only` 依赖已停用的「深大食堂」主体词、`test_cluster_task` 为异步任务超时） | 用户验收反馈（详情页「分析模型」只显示 llm） |
 | v1.9 | 2026-10-15 | **新增需求：定时自动采集可启停 + 前端采集管理**。① 后端：`collect_service` 新增 `set_adapter_enabled` / `due_adapter_codes` / `run_adapter_task` 等（cron 简化解析支持 `*/N`，其余 60 分钟兜底；到期判定=启用+已注册+超间隔+无进行中，超 30 分钟可重跑）；新增接口 `PUT /api/v1/collect/adapters/{code}/schedule`（鉴权 `collect:import`，审计留痕）；调度器新增 `run_due_adapters` 巡检 job（每 5 分钟，到期适配器投入线程池执行）。② 前端：监控列表新增「采集管理」按钮与弹窗（适配器列表/自动采集开关/立即采集/上次运行状态），占位适配器禁用操作；`api/index.ts` 新增 `scheduleAdapter`。③ 默认值：`baidu_news` 默认启用（每 30 分钟），`bilibili`/`tieba` 默认停用（被风控/网络不可达，避免失败任务噪音），可随时在弹窗切换。④ 验证：到期判定正确；调度器 16:06 自动提交采集并回写 `last_status=success`；task 153 抓取 312 条、入库 0（全部被 `dedup_hash` 幂等拦截）；前端 `npm run build` 通过。⑤ 采集结果明细：`submit_adapter_fetch` 返回 `ingested`/`unmatched`/`duplicated`/`alerts`，前端提示区分「入库 X 条」与「入库 0 条（过滤 N 条）」，消除「抓取数百条却无数据」的困惑；`COLLECT_PROBE_WORDS` 调整为口语化组合（避雷/后悔/吐槽/劝退/差评/坑人/退学…）。⑥ 模型对齐上游：默认 `DEEPSEEK_MODEL` 由 `deepseek-chat` 改为 `deepseek-flash`（上游模型列表显示名为 DeepSeek-V4.1-Flash，调用 ID 为 `deepseek-flash`；传 `deepseek-v4.1-flash` 会被上游 400 拒绝），实测连通与负面判定均正常 | 用户新增需求（定时自动采集可启停 + 一键采集） |
 | v1.8 | 2026-10-15 | 缺陷修复（用户验收反馈：非百度来源的内容都显示为「百度资讯」）。**口径修正：来源展示真实平台，百度只是搜索入口**。① 百度适配器新增 `URL_PLATFORM_MAP` 按结果链接域名归一 `platform_code`：`tieba.baidu.com→贴吧`、`baijiahao.baidu.com / mbd.baidu.com→百家号`、`mp.weixin.qq.com→微信公众号`、`zhidao→百度知道`、`baike→百度百科`、`weibo/zhihu/bilibili/xiaohongshu/douyin→对应已有平台`、`.gov.cn/.edu.cn/主流媒体域→新闻媒体`；未命中的保留 `baidu_news`（百度域内容如百度文库）；② 来源字典新增 5 项：`baijiahao` 百家号 / `weixin` 微信公众号 / `zhidao` 百度知道 / `baike` 百度百科 / `news_media` 新闻媒体（种子脚本 `seed_baiyun_keywords.py` 幂等写入）；③ 验证：清空重采 180 条，入库 10 条来源分布为 贴吧 2 / 百家号 4 / 微博 1 / 微信公众号 1 / 新闻媒体 1 / 百度资讯 1（百度文库），前端来源筛选与分布图自动生效（走 `yuqing_source` 字典）。已知边界：LLM 复核对个别边界样本（如「报考须知：强制实习不留宿」）判定存在波动（temperature=0.2），可经误报标记人工修正并进入误报池调优 | 用户验收反馈（来源显示不准） |
 | v1.7 | 2026-10-15 | 缺陷修复与严格化（用户验收反馈：真人看不出负面也被评 40 分、疑问帖被当负面）。**口径不变（只让负面词入库），收紧实现**：<br/>① **采集源头**：百度适配器不再把搜索词（含「投诉/曝光」等探测词）注入正文参与匹配——此前会污染 dedup 指纹并造成关键词误命中；<br/>② **规则层**：matcher 新增疑问句抑制（保守特征集：`？`结尾/`吗`结尾/请问·求助·咨询·求问·想知道开头/是否·有没有·是不是——提问是寻求信息不是负面断言；不收录「什么/怎么样/怎么办」避免误杀真抱怨）；种子脚本新增 16 个正面语境白名单词（超爽/不错/表扬/欢迎报考等）；<br/>③ **LLM 严格复核**：`precision` 模式 prompt 增加严格负面判定标准（疑问求助帖/负面词处于正面语境/官网百科招生等中性信息 → `isNegative=false`，需给 notNegativeReason）；`_sanitize_llm_result` 对 `isNegative=false` 强制压分为观察级（风险分 ≤20，低于预警线 50）、情绪中性、摘要记录判定原因，从机制上保证**非负面不预警**；LLM 异常仍回落规则打分（EDGE-015 不变）；<br/>④ **配置修正**：发现演示库 `sys_config.llm_enhance=false` 导致 LLM 复核整体失效（界面显示 `rule` 而非 `llm`），已置回 true；<br/>⑤ **验证**：清空旧采集数据重采——抓取 173 条，入库 122→10 条，其中 8 条非负面被 LLM 压至 20 分观察级（摘要含原因），2 条真负面（「一学期两万八天天中午停电」微博投诉、「避雷指南别踩这个坑」）保留 58 分并触发预警 | 用户验收反馈（负面识别不准） |

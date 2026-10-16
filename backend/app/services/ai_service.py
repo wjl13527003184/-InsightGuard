@@ -154,7 +154,8 @@ def ask(db: Session, question: str, template: str | None = None) -> dict[str, An
         )
         if result.ok and result.content:
             answer = result.content
-            model_version = llm.MODEL_LLM
+            # 记录真实模型名（如 deepseek-flash），前端展示「DeepSeek 增强（模型名）」
+            model_version = llm.format_model_version(result.model)
         else:
             model_version = llm.MODEL_RULE_FALLBACK
     if not answer:
