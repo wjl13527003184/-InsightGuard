@@ -96,7 +96,7 @@
         border
         row-key="id"
         @selection-change="(rows: any[]) => (selection = rows)"
-        @row-click="(row: any) => openDetail(row.id)"
+        @row-click="(row: any) => openPost(row.id)"
         class="clickable-table"
       >
         <el-table-column type="selection" width="42" />
@@ -136,7 +136,7 @@
         </el-table-column>
         <el-table-column label="操作" width="140" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" link type="primary" @click.stop="openDetail(row.id)">详情</el-button>
+            <el-button size="small" link type="primary" @click.stop="openPost(row.id)">详情</el-button>
             <el-button
               v-if="userStore.can('dispatch:create')"
               size="small"
@@ -339,6 +339,7 @@ import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { usePlatformOptions } from '@/composables/usePlatformOptions'
+import { usePostDetail } from '@/composables/usePostDetail'
 import { useUserStore } from '@/stores/user'
 import {
   DEPT_OPTIONS,
@@ -384,8 +385,7 @@ const options = reactive<Record<string, any>>({
 
 const limits = reactive<Record<string, number>>({ maxFileMB: 20, maxRows: 100000, asyncThresholdRows: 2000 })
 
-const detailVisible = ref(false)
-const currentPostId = ref<number | null>(null)
+const { detailVisible, currentPostId, openPost } = usePostDetail()
 const importVisible = ref(false)
 const generateVisible = ref(false)
 const batchDispatchVisible = ref(false)
@@ -503,11 +503,6 @@ async function loadOptions() {
     /* 忽略 */
   }
   await loadPlatforms()
-}
-
-function openDetail(id: number) {
-  currentPostId.value = id
-  detailVisible.value = true
 }
 
 function quickDispatch(row: Record<string, any>) {

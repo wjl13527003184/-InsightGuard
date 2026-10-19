@@ -144,6 +144,7 @@ import ChartCard from '@/components/ChartCard.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import { usePlatformOptions } from '@/composables/usePlatformOptions'
+import { usePostDetail } from '@/composables/usePostDetail'
 import StatCard from '@/components/StatCard.vue'
 import {
   gaugeOption as buildGaugeOption,
@@ -173,8 +174,7 @@ const autoRefresh = ref(true)
 const refreshSeconds = ref(30)
 const realtimeMinutes = ref(5)
 const loading = reactive({ overview: false, trend: false })
-const detailVisible = ref(false)
-const currentPostId = ref<number | null>(null)
+const { detailVisible, currentPostId, openPost } = usePostDetail()
 
 let timer: number | undefined
 
@@ -245,11 +245,6 @@ async function loadMeta() {
   }
 }
 
-function openPost(id: number) {
-  currentPostId.value = id
-  detailVisible.value = true
-}
-
 function goEvent(item: Record<string, any>) {
   router.push({ path: '/monitor', query: { eventId: String(item.eventId ?? '') } })
 }
@@ -281,10 +276,6 @@ void riskColor
 </script>
 
 <style scoped>
-.mt14 {
-  margin-top: 14px;
-}
-
 .recent-grid {
   grid-template-columns: 2fr 1fr;
 }

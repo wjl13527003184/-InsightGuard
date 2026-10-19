@@ -728,10 +728,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.mt14 {
-  margin-top: 14px;
-}
-
 .tip {
   margin-left: 10px;
 }

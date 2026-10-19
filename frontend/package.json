@@ -6,7 +6,7 @@
   "description": "舆情分析后台平台前端（Vue3 + Element Plus + ECharts）",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vue-tsc --noEmit && vite build",
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview --port 4173"
   },

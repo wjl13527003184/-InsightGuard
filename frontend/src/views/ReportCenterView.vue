@@ -350,10 +350,6 @@ onBeforeUnmount(stopPolling)
 </script>
 
 <style scoped>
-.mt14 {
-  margin-top: 14px;
-}
-
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -366,11 +362,6 @@ onBeforeUnmount(stopPolling)
 
 .form-tip {
   margin-left: 8px;
-}
-
-.cell-title {
-  font-weight: 600;
-  font-size: 13px;
 }
 
 @media (max-width: 768px) {

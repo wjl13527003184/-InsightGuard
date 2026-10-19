@@ -166,9 +166,3 @@ onMounted(async () => {
   await Promise.all([loadConfigs(), loadStatus()])
 })
 </script>
-
-<style scoped>
-.mt14 {
-  margin-top: 14px;
-}
-</style>

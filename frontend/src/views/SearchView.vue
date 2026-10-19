@@ -137,6 +137,7 @@ import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import { usePlatformOptions } from '@/composables/usePlatformOptions'
+import { usePostDetail } from '@/composables/usePostDetail'
 import { PAGE_LAYOUT_WITH_JUMPER } from '@/utils/constants'
 import { formatDateTime, formatNumber, highlight, toDateRange, truncate } from '@/utils/format'
 
@@ -159,8 +160,7 @@ const hasSearched = ref(false)
 const result = ref<Record<string, any>>({})
 const indexStats = ref<Record<string, any>>({})
 const platforms = ref<Record<string, any>[]>([])
-const detailVisible = ref(false)
-const currentPostId = ref<number | null>(null)
+const { detailVisible, currentPostId, openPost } = usePostDetail()
 
 const results = computed<Record<string, any>[]>(() => (result.value?.items ?? []) as Record<string, any>[])
 const totalPages = computed(() => Math.ceil(Number(result.value?.total ?? 0) / form.pageSize))
@@ -259,34 +259,12 @@ async function rebuildIndex() {
   }
 }
 
-function openPost(id: number) {
-  if (!id) return
-  currentPostId.value = Number(id)
-  detailVisible.value = true
-}
-
 onMounted(async () => {
   await Promise.all([loadIndexStats(), loadPlatforms()])
 })
 </script>
 
 <style scoped>
-.mt14 {
-  margin-top: 14px;
-}
-
-.mt10 {
-  margin-top: 10px;
-}
-
-.ml8 {
-  margin-left: 8px;
-}
-
-.mb10 {
-  margin-bottom: 10px;
-}
-
 .search-grid {
   grid-template-columns: 2fr 1fr;
 }

@@ -65,7 +65,7 @@
         </el-table-column>
         <el-table-column label="操作" width="110" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" link type="primary" @click="openDetail(row)">查看详情</el-button>
+            <el-button size="small" link type="primary" @click="openPost(row.postId)">查看详情</el-button>
           </template>
         </el-table-column>
         <template #empty>
@@ -97,6 +97,7 @@ import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { usePlatformOptions } from '@/composables/usePlatformOptions'
+import { usePostDetail } from '@/composables/usePostDetail'
 import { DEPT_OPTIONS, DISPATCH_STATUS } from '@/utils/constants'
 import { formatDateTime, riskColor } from '@/utils/format'
 
@@ -105,8 +106,7 @@ const { load: loadPlatforms, platformName } = usePlatformOptions()
 const dateRange = ref<[string, string] | null>(null)
 const filters = reactive({ dept: '', keyword: '' })
 
-const detailVisible = ref(false)
-const currentPostId = ref<number | null>(null)
+const { detailVisible, currentPostId, openPost } = usePostDetail()
 
 function buildParams(): Record<string, unknown> {
   const params: Record<string, unknown> = {}
@@ -129,12 +129,6 @@ function resetFilters() {
   filters.keyword = ''
   dateRange.value = null
   reload()
-}
-
-function openDetail(row: Record<string, any>) {
-  if (!row.postId) return
-  currentPostId.value = row.postId as number
-  detailVisible.value = true
 }
 
 onMounted(async () => {

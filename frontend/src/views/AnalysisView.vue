@@ -170,6 +170,7 @@ import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
 import StatCard from '@/components/StatCard.vue'
 import { usePlatformOptions } from '@/composables/usePlatformOptions'
+import { usePostDetail } from '@/composables/usePostDetail'
 import { hbarOption, pieOption, toPairs, type Pair } from '@/utils/chartOptions'
 import { EMOTION_COLORS, LEVEL_COLORS, SENSE_LEVELS } from '@/utils/constants'
 import { formatDateTime, formatNumber, truncate } from '@/utils/format'
@@ -197,8 +198,7 @@ const clusterDetailLoading = ref(false)
 
 const embeddingRunning = ref(false)
 const reanalyzing = ref(false)
-const detailVisible = ref(false)
-const currentPostId = ref<number | null>(null)
+const { detailVisible, currentPostId, openPost } = usePostDetail()
 
 const timers: number[] = []
 
@@ -425,12 +425,6 @@ async function batchReanalyze() {
   }
 }
 
-function openPost(id: number) {
-  if (!id) return
-  currentPostId.value = Number(id)
-  detailVisible.value = true
-}
-
 onMounted(async () => {
   await Promise.all([loadStatus(), loadSubjects(), loadPlatforms()])
   await loadAll()
@@ -443,14 +437,6 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.mt14 {
-  margin-top: 14px;
-}
-
-.mt10 {
-  margin-top: 10px;
-}
-
 .clickable-table :deep(.el-table__row) {
   cursor: pointer;
 }

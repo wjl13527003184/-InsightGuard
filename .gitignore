@@ -32,3 +32,6 @@ npm-debug.log*
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Office 打开文档时生成的临时锁文件（~$xxx.pptx / ~$xxx.docx）
+~$*

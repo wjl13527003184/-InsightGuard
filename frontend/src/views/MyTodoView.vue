@@ -150,6 +150,7 @@ import StatCard from '@/components/StatCard.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { usePlatformOptions } from '@/composables/usePlatformOptions'
+import { usePostDetail } from '@/composables/usePostDetail'
 import { useUserStore } from '@/stores/user'
 import {
   ARCHIVABLE_STATUSES,
@@ -170,8 +171,7 @@ const timelineVisible = ref(false)
 const timelineLoading = ref(false)
 const timeline = ref<Record<string, any>[]>([])
 
-const detailVisible = ref(false)
-const currentPostId = ref<number | null>(null)
+const { detailVisible, currentPostId, openPost } = usePostDetail()
 
 const drawerSize = computed(() => (window.innerWidth < 768 ? '100%' : '50%'))
 const mineEntries = computed<[string, number][]>(() =>
@@ -234,22 +234,12 @@ async function openTimeline(row: Record<string, any>) {
   }
 }
 
-function openPost(id?: number) {
-  if (!id) return
-  currentPostId.value = Number(id)
-  detailVisible.value = true
-}
-
 onMounted(async () => {
   await Promise.all([loadAll(), loadPlatforms()])
 })
 </script>
 
 <style scoped>
-.mt14 {
-  margin-top: 14px;
-}
-
 .status-tags {
   display: flex;
   flex-wrap: wrap;
