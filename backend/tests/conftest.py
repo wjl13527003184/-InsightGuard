@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -62,3 +64,33 @@ def viewer_token(client: TestClient) -> str:
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+#: 异步任务轮询的默认截止时间（秒）。CPU 密集任务在线程池排队时需要更宽的窗口，
+#: 固定次数轮询在慢机上极易误判为「未达终态」（ERR-003）。
+TASK_TIMEOUT_SECONDS = 90.0
+
+
+def wait_for_task(
+    client: TestClient,
+    url: str,
+    headers: dict[str, str],
+    timeout: float = TASK_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """轮询异步任务直到进入终态；超时返回最后一次快照，由调用方断言。
+
+    采用「截止时间 + 指数退避」而非固定次数，避免长任务占满线程池时轮询窗口被耗尽。
+    """
+    deadline = time.monotonic() + timeout
+    interval = 0.5
+    task: dict[str, Any] = {}
+    while True:
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200, response.text
+        task = response.json()["data"]
+        if task.get("status") in {"success", "failed"}:
+            return task
+        if time.monotonic() >= deadline:
+            return task
+        time.sleep(interval)
+        interval = min(interval * 1.5, 3.0)

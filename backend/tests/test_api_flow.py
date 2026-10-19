@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from tests.conftest import auth
+from tests.conftest import auth, wait_for_task
 
 API = "/api/v1"
 
@@ -116,38 +116,82 @@ def test_import_validation(client, admin_token):
     assert response.json()["code"] == 40001
 
 
+def _pick_negative_word(client, headers) -> tuple[int, str]:
+    """取一个已启用的负面词；库中没有可用词时新建一个兜底词。"""
+    listing = client.get(
+        f"{API}/keywords/negative-words", headers=headers, params={"pageSize": 200}
+    )
+    assert listing.status_code == 200, listing.text
+    for item in listing.json()["data"]["items"]:
+        word = str(item.get("word") or "")
+        if item.get("isEnabled") and len(word) >= 2 and word.isalpha():
+            return int(item["id"]), word
+    created = client.post(
+        f"{API}/keywords/negative-words", headers=headers, json={"word": "差劲", "weight": 1.5}
+    )
+    assert created.status_code == 200, created.text
+    return int(created.json()["data"]["id"]), "差劲"
+
+
 def test_import_negative_only(client, admin_token):
-    """AC-001：正负混合导入时只入库命中「主体词 + 负面词」的记录。"""
+    """AC-001：正负混合导入时只入库命中「主体词 + 负面词」的记录。
+
+    用例自带主体词与组合规则，不再依赖 `init_db.py` 预置的固定主体词——
+    演示库的主题词可被 `seed_baiyun_keywords.py` 切换停用，硬编码「深大」样本
+    会随主题切换而失效（ERR-002）。
+    """
     headers = auth(admin_token)
     nonce = f"{time.time_ns() % 10**10}"
+    subject_word = f"测试主体{nonce}"
+    word_id, negative_word = _pick_negative_word(client, headers)
+
+    subject = client.post(
+        f"{API}/keywords/subjects", headers=headers, json={"word": subject_word, "ownerDept": "测试部"}
+    )
+    assert subject.status_code == 200, subject.text
+    subject_id = int(subject.json()["data"]["id"])
+    rule = client.post(
+        f"{API}/keywords/rules",
+        headers=headers,
+        json={"subjectId": subject_id, "negativeWordId": word_id, "matchWindow": 30},
+    )
+    assert rule.status_code == 200, rule.text
+    rule_id = int(rule.json()["data"]["id"])
+
     csv_content = (
         "标题,内容,作者,平台,链接,发布时间,点赞,评论,转发\n"
-        f"食堂反馈{nonce},深大食堂难吃，希望改善（{nonce}）,匿名同学,校园墙,https://example.com/a{nonce},2026-10-10 09:00:00,120,30,5\n"
-        f"正向反馈{nonce},深大食堂很好吃，价格实惠（{nonce}）,热心同学,校园墙,https://example.com/b{nonce},2026-10-10 10:00:00,50,5,1\n"
-        f"否定表达{nonce},深大食堂不难吃（{nonce}）,路人,贴吧,https://example.com/c{nonce},2026-10-10 11:00:00,10,1,0\n"
+        f"负面反馈{nonce},{subject_word}食堂{negative_word}，希望改善（{nonce}）,匿名同学,校园墙,https://example.com/a{nonce},2026-10-10 09:00:00,120,30,5\n"
+        f"正向反馈{nonce},{subject_word}食堂环境很好，价格实惠（{nonce}）,热心同学,校园墙,https://example.com/b{nonce},2026-10-10 10:00:00,50,5,1\n"
+        f"否定表达{nonce},{subject_word}食堂并不{negative_word}（{nonce}）,路人,贴吧,https://example.com/c{nonce},2026-10-10 11:00:00,10,1,0\n"
+        f"无关主体{nonce},邻校食堂{negative_word}（{nonce}）,旁观者,贴吧,https://example.com/d{nonce},2026-10-10 12:00:00,5,0,0\n"
     ).encode("utf-8")
-    response = client.post(
-        f"{API}/posts/import",
-        headers=headers,
-        files={"file": ("posts.csv", csv_content, "text/csv")},
-    )
-    assert response.status_code == 200, response.text
-    task = response.json()["data"]
-    assert task["type"] == "import"
-    assert task["total"] >= 3
+    try:
+        response = client.post(
+            f"{API}/posts/import",
+            headers=headers,
+            files={"file": ("posts.csv", csv_content, "text/csv")},
+        )
+        assert response.status_code == 200, response.text
+        task = response.json()["data"]
+        assert task["type"] == "import"
+        assert task["total"] >= 4
 
-    detail = client.get(f"{API}/collect/tasks/{task['id']}", headers=headers).json()["data"]
-    assert detail["status"] in {"success", "partial"}
-    assert detail["unmatched"] >= 2, detail
-    assert detail["success"] >= 1, detail
+        detail = client.get(f"{API}/collect/tasks/{task['id']}", headers=headers).json()["data"]
+        assert detail["status"] in {"success", "partial"}
+        # 仅「主体词 + 负面词」同行命中的 1 条应入库；无负面词 / 无主体词 / 否定表达均不入库
+        assert detail["success"] >= 1, detail
+        assert detail["unmatched"] >= 2, detail
 
-    # EDGE-005：重复导入同一份文件应被内容指纹拦截，不产生重复数据
-    second = client.post(
-        f"{API}/posts/import",
-        headers=headers,
-        files={"file": ("posts.csv", csv_content, "text/csv")},
-    ).json()["data"]
-    assert second["duplicated"] >= 1, second
+        # EDGE-005：重复导入同一份文件应被内容指纹拦截，不产生重复数据
+        second = client.post(
+            f"{API}/posts/import",
+            headers=headers,
+            files={"file": ("posts.csv", csv_content, "text/csv")},
+        ).json()["data"]
+        assert second["duplicated"] >= 1, second
+    finally:
+        client.delete(f"{API}/keywords/rules/{rule_id}", headers=headers)
+        client.delete(f"{API}/keywords/subjects/{subject_id}", headers=headers)
 
 
 def test_import_error_detail(client, admin_token):
@@ -413,14 +457,9 @@ def test_cluster_task(client, analyst_token):
     assert response.status_code == 200, response.text
     task_id = response.json()["data"]["id"]
 
-    status = "queued"
-    for _ in range(30):
-        time.sleep(0.5)
-        task = client.get(f"{API}/analysis/tasks/{task_id}", headers=headers).json()["data"]
-        status = task["status"]
-        if status in {"success", "failed"}:
-            break
-    assert status in {"success", "failed"}
+    task = wait_for_task(client, f"{API}/analysis/tasks/{task_id}", headers)
+    status = task["status"]
+    assert status in {"success", "failed"}, task
     if status == "failed":
         assert "样本不足" in (task.get("errorMsg") or "")
     else:
@@ -439,14 +478,8 @@ def test_report_generation(client, analyst_token):
     assert created.status_code == 200, created.text
     task_id = created.json()["data"]["id"]
 
-    status = "queued"
-    for _ in range(40):
-        time.sleep(0.5)
-        task = client.get(f"{API}/reports/{task_id}", headers=headers).json()["data"]
-        status = task["status"]
-        if status in {"success", "failed"}:
-            break
-    assert status == "success", task
+    task = wait_for_task(client, f"{API}/reports/{task_id}", headers)
+    assert task["status"] == "success", task
 
     download = client.get(f"{API}/reports/{task_id}/download", headers=headers)
     assert download.status_code == 200
@@ -461,12 +494,7 @@ def test_report_pdf_chinese_font(client, admin_token):
     )
     assert created.status_code == 200
     task_id = created.json()["data"]["id"]
-    task = {}
-    for _ in range(40):
-        time.sleep(0.5)
-        task = client.get(f"{API}/reports/{task_id}", headers=headers).json()["data"]
-        if task["status"] in {"success", "failed"}:
-            break
+    task = wait_for_task(client, f"{API}/reports/{task_id}", headers)
     assert task.get("status") == "success", task
     assert task.get("fileSize", 0) > 0
 
