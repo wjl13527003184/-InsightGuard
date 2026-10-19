@@ -444,6 +444,62 @@ def dispatch_notifications(db: Session, alert: AlertRecord, duty: dict[str, Any]
 # ---------------------------------------------------------------- 预警触发
 
 
+def _latest_alert(db: Session, silence_key: str) -> AlertRecord | None:
+    """取同静默键最近一条未撤回的预警（加行锁，配合进程内锁串行化）。"""
+    return db.execute(
+        select(AlertRecord)
+        .where(
+            AlertRecord.silence_key == silence_key,
+            AlertRecord.deleted_at.is_(None),
+            AlertRecord.status != STATUS_REVOKED,
+        )
+        .order_by(AlertRecord.id.desc())
+        .limit(1)
+        .with_for_update()
+    ).scalar_one_or_none()
+
+
+def _silence_blocked(rule: AlertRule, latest: AlertRecord | None, window_start: datetime, force: bool) -> bool:
+    """静默期内是否拦截本次触发：等级升高且规则允许补发时放行（EDGE-013）。"""
+    if latest is None or latest.silent_until <= window_start:
+        return False
+    upgrade = LEVEL_RANK.get(rule.level, 0) > LEVEL_RANK.get(latest.level, 0)
+    return not force and not (bool(rule.upgrade_notify) and upgrade)
+
+
+def _create_alert(
+    db: Session,
+    post: YuqingPost,
+    rule: AlertRule,
+    *,
+    risk_score: int,
+    event_id: str,
+    silence_key: str,
+    silent_until: datetime,
+    duty: dict[str, Any],
+) -> AlertRecord | None:
+    """新建预警记录；并发同档触发由唯一索引兜底（EDGE-012），冲突时返回 None。"""
+    alert = AlertRecord(
+        post_id=post.id,
+        event_id=event_id,
+        silence_key=silence_key,
+        level=rule.level,
+        risk_score=int(risk_score),
+        channels=rule.channels,
+        status=STATUS_PENDING,
+        silent_until=silent_until,
+        duty_user_id=duty.get("userId"),
+        title=(post.title or post.content or "")[:255],
+    )
+    db.add(alert)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return None
+    return alert
+
+
 def trigger(
     db: Session,
     *,
@@ -452,7 +508,10 @@ def trigger(
     subject_id: int | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """按风险分触发预警；返回触发结果（供 AC-003 断言）。"""
+    """按风险分触发预警；返回触发结果（供 AC-003 断言）。
+
+    流程：解析档位 → 计算静默键 → 静默期判定 → 建记录（唯一索引兜底）→ 下发通知。
+    """
     rules = list_rules(db, only_enabled=True)
     rule = resolve_level(risk_score, rules)
     if rule is None:
@@ -465,50 +524,26 @@ def trigger(
     silent_until = (window_start + timedelta(minutes=silence_minutes)).replace(second=0, microsecond=0)
 
     with _lock_for(silence_key):
-        latest = db.execute(
-            select(AlertRecord)
-            .where(
-                AlertRecord.silence_key == silence_key,
-                AlertRecord.deleted_at.is_(None),
-                AlertRecord.status != STATUS_REVOKED,
-            )
-            .order_by(AlertRecord.id.desc())
-            .limit(1)
-            .with_for_update()
-        ).scalar_one_or_none()
-
-        if latest is not None and latest.silent_until > window_start:
-            # 静默期内：仅当等级升高且允许补发时再触发一次（EDGE-013）
-            upgrade = LEVEL_RANK.get(rule.level, 0) > LEVEL_RANK.get(latest.level, 0)
-            allow_upgrade = bool(rule.upgrade_notify) and upgrade
-            if not force and not allow_upgrade:
-                return {
-                    "triggered": False,
-                    "reason": f"静默期内，同事件 {silent_until.strftime('%H:%M')} 前不再重复报警",
-                    "silentUntil": latest.silent_until.strftime("%Y-%m-%d %H:%M:%S"),
-                    "alertId": latest.id,
-                    "upgrade": False,
-                }
+        latest = _latest_alert(db, silence_key)
+        if _silence_blocked(rule, latest, window_start, force):
+            return {
+                "triggered": False,
+                "reason": f"静默期内，同事件 {silent_until.strftime('%H:%M')} 前不再重复报警",
+                "silentUntil": latest.silent_until.strftime("%Y-%m-%d %H:%M:%S"),
+                "alertId": latest.id,
+                "upgrade": False,
+            }
 
         duty = resolve_duty(db, window_start)
-        alert = AlertRecord(
-            post_id=post.id,
+        alert = _create_alert(
+            db, post, rule,
+            risk_score=risk_score,
             event_id=event_id,
             silence_key=silence_key,
-            level=rule.level,
-            risk_score=int(risk_score),
-            channels=rule.channels,
-            status=STATUS_PENDING,
             silent_until=silent_until,
-            duty_user_id=duty.get("userId"),
-            title=(post.title or post.content or "")[:255],
+            duty=duty,
         )
-        db.add(alert)
-        try:
-            db.flush()
-        except IntegrityError:
-            # 并发同档触发：唯一索引兜底（EDGE-012）
-            db.rollback()
+        if alert is None:
             return {
                 "triggered": False,
                 "reason": "并发触发已被静默期拦截（唯一索引兜底）",

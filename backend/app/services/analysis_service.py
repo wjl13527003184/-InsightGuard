@@ -145,29 +145,9 @@ def rule_only_suggestion(rule: ScoreResult, dept: str | None) -> str:
     )
 
 
-def analyze(
-    db: Session,
-    post: YuqingPost,
-    match: MatchOutcome | None = None,
-    *,
-    platform_weight: float = 1.0,
-    owner_dept: str | None = None,
-    use_llm: bool = True,
-) -> YuqingAnalysis:
-    """对单条舆情执行分析并写入 `yuqing_analysis`（幂等：已存在则更新）。"""
-    signal = PostSignal(
-        title=post.title or "",
-        content=post.content or "",
-        likes=post.likes or 0,
-        comments=post.comments or 0,
-        shares=post.shares or 0,
-        platform_weight=platform_weight,
-        author=post.author,
-    )
-    rule = score_post(signal, match)
-
-    model_version = llm.MODEL_RULE
-    final = {
+def _rule_final(rule: ScoreResult) -> dict[str, Any]:
+    """规则打分的默认结果集（LLM 复核成功时会被 `_sanitize_llm_result` 覆盖）。"""
+    return {
         "risk_score": rule.risk_score,
         "emotion_level": rule.emotion_level,
         "negative_level": rule.negative_level,
@@ -176,35 +156,57 @@ def analyze(
         "dimensions": rule.dimensions,
     }
 
+
+def _llm_final(
+    db: Session,
+    post: YuqingPost,
+    rule: ScoreResult,
+    match: MatchOutcome | None,
+    use_llm: bool,
+) -> tuple[dict[str, Any] | None, str]:
+    """尝试 LLM 复核，返回 (LLM 结果 | None, model_version)。
+
+    `model_version` 的三态口径（FR-016）：
+      - 复核成功 → 真实模型名（如 `deepseek-flash`）；
+      - 已启用但调用失败/超时/熔断 → `rule-fallback`；
+      - 未启用或速度模式 → `rule`，表示「本就没打算调 LLM」。
+    """
     mode = str(config_service.get_value(db, "model_mode", "precision") or "precision")
-    want_llm = use_llm and mode != "speed" and config_service.llm_enhance_enabled(db)
-    if want_llm:
-        if llm.available():
-            data, used_model = llm.chat_json_with_model(build_prompt(post, rule, match), system=SYSTEM_PROMPT)
-            if data:
-                final = _sanitize_llm_result(data, rule)
-                # 记录真实模型名（如 deepseek-flash），详情页据此写明所用模型
-                model_version = llm.format_model_version(used_model)
-            else:
-                model_version = llm.MODEL_RULE_FALLBACK
-        else:
-            model_version = llm.MODEL_RULE_FALLBACK if llm.settings.llm_enabled else llm.MODEL_RULE
+    if not (use_llm and mode != "speed" and config_service.llm_enhance_enabled(db)):
+        return None, llm.MODEL_RULE
+    if not llm.available():
+        return None, (llm.MODEL_RULE_FALLBACK if llm.settings.llm_enabled else llm.MODEL_RULE)
+    data, used_model = llm.chat_json_with_model(build_prompt(post, rule, match), system=SYSTEM_PROMPT)
+    if not data:
+        return None, llm.MODEL_RULE_FALLBACK
+    return _sanitize_llm_result(data, rule), llm.format_model_version(used_model)
 
-    if not final.get("dispatch_suggestion"):
-        final["dispatch_suggestion"] = rule_only_suggestion(
-            ScoreResult(
-                risk_score=final["risk_score"],
-                negative_level=final["negative_level"],
-                emotion_level=final["emotion_level"],
-                polarity=rule.polarity,
-                polarity_score=rule.polarity_score,
-                spread_score=rule.spread_score,
-                spread_trend=rule.spread_trend,
-                negative_summary=final["negative_summary"],
-            ),
-            owner_dept,
-        )
 
+def _fallback_suggestion(rule: ScoreResult, final: dict[str, Any], owner_dept: str | None) -> str:
+    """LLM 未给出派单建议时按最终分数用规则生成，保证详情页总有可执行建议。"""
+    return rule_only_suggestion(
+        ScoreResult(
+            risk_score=final["risk_score"],
+            negative_level=final["negative_level"],
+            emotion_level=final["emotion_level"],
+            polarity=rule.polarity,
+            polarity_score=rule.polarity_score,
+            spread_score=rule.spread_score,
+            spread_trend=rule.spread_trend,
+            negative_summary=final["negative_summary"],
+        ),
+        owner_dept,
+    )
+
+
+def _upsert_row(
+    db: Session,
+    post: YuqingPost,
+    rule: ScoreResult,
+    final: dict[str, Any],
+    model_version: str,
+) -> YuqingAnalysis:
+    """写入（或更新）`yuqing_analysis`，保持「一条舆情一条分析」的幂等口径。"""
     row = db.execute(
         select(YuqingAnalysis).where(
             YuqingAnalysis.post_id == post.id, YuqingAnalysis.deleted_at.is_(None)
@@ -229,6 +231,40 @@ def analyze(
     row.analyzed_at = now()
     db.flush()
     return row
+
+
+def analyze(
+    db: Session,
+    post: YuqingPost,
+    match: MatchOutcome | None = None,
+    *,
+    platform_weight: float = 1.0,
+    owner_dept: str | None = None,
+    use_llm: bool = True,
+) -> YuqingAnalysis:
+    """对单条舆情执行分析并写入 `yuqing_analysis`（幂等：已存在则更新）。
+
+    编排顺序：规则打分 → LLM 复核（可选，失败降级）→ 派单建议兜底 → 落库。
+    """
+    signal = PostSignal(
+        title=post.title or "",
+        content=post.content or "",
+        likes=post.likes or 0,
+        comments=post.comments or 0,
+        shares=post.shares or 0,
+        platform_weight=platform_weight,
+        author=post.author,
+    )
+    rule = score_post(signal, match)
+
+    final = _rule_final(rule)
+    enhanced, model_version = _llm_final(db, post, rule, match, use_llm)
+    if enhanced:
+        final = enhanced
+    if not final.get("dispatch_suggestion"):
+        final["dispatch_suggestion"] = _fallback_suggestion(rule, final, owner_dept)
+
+    return _upsert_row(db, post, rule, final, model_version)
 
 
 def analysis_to_dict(row: YuqingAnalysis | None) -> dict[str, Any] | None:

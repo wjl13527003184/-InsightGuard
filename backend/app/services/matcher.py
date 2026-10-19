@@ -113,6 +113,33 @@ def _required_weight(base: float, sense_level: int) -> float:
     return base
 
 
+@dataclass
+class _TextContext:
+    """一次匹配内复用的分词 / 断句结果（避免在每个主体词、每条规则里重复分词）。"""
+
+    text: str
+    segments: list[tuple[str, int, int]]
+    segment_words: set[str]
+    sentences: list[tuple[int, int]]
+
+    @classmethod
+    def of(cls, text: str) -> "_TextContext":
+        segments = segment(text)
+        return cls(
+            text=text,
+            segments=segments,
+            segment_words={word for word, _, _ in segments},
+            sentences=split_sentences(text),
+        )
+
+    def sentence_of(self, pos: int) -> tuple[int, int]:
+        """返回命中位置所在句的 (起, 止)；落在句间空白时退化为全文。"""
+        for span in self.sentences:
+            if span[0] <= pos < span[1]:
+                return span
+        return (0, len(self.text))
+
+
 class KeywordMatcher:
     """规则编译器：一次编译，多次匹配（批量导入场景复用）。"""
 
@@ -226,99 +253,24 @@ class KeywordMatcher:
         return False
 
     def match(self, title: str, content: str) -> MatchOutcome:
+        """返回权重最高的命中主体；无命中时说明被抑制的原因。
+
+        实现分三层，便于单测与替换：
+          `_TextContext`（分词/断句一次算好）→ `_match_subject`（单主体聚合打分）
+          → `_accept_hit`（单次负面词出现的否定/复合词/窗口/疑问句/白名单判定）。
+        """
         text = f"{title or ''}。{content or ''}"
         if not text.strip() or not self.rules:
             return MatchOutcome(hit=False, reason="无可用规则或正文为空")
 
-        segments = segment(text)
-        segment_words = {word for word, _, _ in segments}
-        sentences = split_sentences(text)
-
-        def sentence_of(pos: int) -> tuple[int, int]:
-            for span in sentences:
-                if span[0] <= pos < span[1]:
-                    return span
-            return (0, len(text))
-
+        ctx = _TextContext.of(text)
         best: MatchOutcome | None = None
         suppressed: list[str] = []
 
         # 按主体词聚合：同一主体词命中的多个负面词权重累加（更贴近人工判断）
         for subject_id, group in self._groups.items():
-            tokens = list(dict.fromkeys(token for rule in group for token in rule.subject_tokens))
-            subject_positions: list[int] = []
-            for token in tokens:
-                if token in text:
-                    subject_positions.extend(self._find_all(text, token))
-            if not subject_positions:
-                continue
-            subject_sentences = {sentence_of(pos) for pos in subject_positions}
-
-            matched_words: list[str] = []
-            weight_sum = 0.0
-            matched_rule_id: int | None = None
-            min_weight_base = 0.0
-            sense_override: int | None = None
-
-            for rule in group:
-                min_weight_base = max(min_weight_base, rule.min_weight)
-                if sense_override is None:
-                    sense_override = rule.sense_level
-
-                for neg_pos in self._find_all(text, rule.negative_word):
-                    # 否定优先判定：命中否定视为正向/中性表达，直接跳过
-                    if rule.enable_negation and self._negated(text, neg_pos):
-                        suppressed.append(f"否定:{rule.negative_word}")
-                        continue
-
-                    if rule.negative_word not in segment_words and self._is_foreign_compound(
-                        neg_pos, rule.negative_word, segments
-                    ):
-                        suppressed.append(f"复合词:{rule.negative_word}")
-                        continue
-
-                    span = sentence_of(neg_pos)
-                    if span not in subject_sentences:
-                        distance = min(abs(neg_pos - pos) for pos in subject_positions)
-                        if distance > rule.match_window:
-                            continue
-
-                    context = text[span[0]:span[1]]
-                    # 疑问句抑制：提问是寻求信息，不构成负面断言（v1.7 增强）
-                    if INTERROGATIVE_PATTERN.search(context):
-                        suppressed.append(f"疑问句:{rule.negative_word}")
-                        continue
-                    if any(phrase and phrase in context for phrase in self.global_whitelist):
-                        suppressed.append(f"白名单:{rule.negative_word}")
-                        continue
-                    if any(phrase and phrase in context for phrase in rule.whitelist):
-                        suppressed.append(f"规则白名单:{rule.negative_word}")
-                        continue
-
-                    if rule.negative_word not in matched_words:
-                        matched_words.append(rule.negative_word)
-                    weight_sum += rule.weight
-                    matched_rule_id = matched_rule_id or rule.rule_id
-
-            if not matched_words:
-                continue
-
-            sense = sense_override or self.sense_level
-            if weight_sum < _required_weight(min_weight_base, sense):
-                suppressed.append(f"低于阈值:{group[0].subject_word}")
-                continue
-
-            outcome = MatchOutcome(
-                hit=True,
-                subject_id=subject_id,
-                rule_id=matched_rule_id,
-                matched_words=matched_words,
-                matched_weight=round(weight_sum, 2),
-                owner_dept=group[0].owner_dept,
-                category=group[0].category,
-                reason="命中「主体词 + 负面词」组合",
-            )
-            if best is None or outcome.matched_weight > best.matched_weight:
+            outcome = self._match_subject(ctx, subject_id, group, suppressed)
+            if outcome is not None and (best is None or outcome.matched_weight > best.matched_weight):
                 best = outcome
 
         if best is not None:
@@ -329,6 +281,101 @@ class KeywordMatcher:
         if suppressed:
             reason = "命中被抑制：" + "、".join(dict.fromkeys(suppressed))[:180]
         return MatchOutcome(hit=False, reason=reason, suppressed=list(dict.fromkeys(suppressed)))
+
+    def _match_subject(
+        self,
+        ctx: "_TextContext",
+        subject_id: int,
+        group: list[CompiledRule],
+        suppressed: list[str],
+    ) -> MatchOutcome | None:
+        """单个主体词的聚合判定：主体词出现 → 逐条负面词累加权重 → 灵敏度阈值。"""
+        tokens = list(dict.fromkeys(token for rule in group for token in rule.subject_tokens))
+        subject_positions: list[int] = []
+        for token in tokens:
+            if token in ctx.text:
+                subject_positions.extend(self._find_all(ctx.text, token))
+        if not subject_positions:
+            return None
+        subject_sentences = {ctx.sentence_of(pos) for pos in subject_positions}
+
+        matched_words: list[str] = []
+        weight_sum = 0.0
+        matched_rule_id: int | None = None
+        min_weight_base = 0.0
+        sense_override: int | None = None
+
+        for rule in group:
+            min_weight_base = max(min_weight_base, rule.min_weight)
+            if sense_override is None:
+                sense_override = rule.sense_level
+
+            for neg_pos in self._find_all(ctx.text, rule.negative_word):
+                if not self._accept_hit(ctx, rule, neg_pos, subject_positions, subject_sentences, suppressed):
+                    continue
+                if rule.negative_word not in matched_words:
+                    matched_words.append(rule.negative_word)
+                weight_sum += rule.weight
+                matched_rule_id = matched_rule_id or rule.rule_id
+
+        if not matched_words:
+            return None
+
+        sense = sense_override or self.sense_level
+        if weight_sum < _required_weight(min_weight_base, sense):
+            suppressed.append(f"低于阈值:{group[0].subject_word}")
+            return None
+
+        return MatchOutcome(
+            hit=True,
+            subject_id=subject_id,
+            rule_id=matched_rule_id,
+            matched_words=matched_words,
+            matched_weight=round(weight_sum, 2),
+            owner_dept=group[0].owner_dept,
+            category=group[0].category,
+            reason="命中「主体词 + 负面词」组合",
+        )
+
+    def _accept_hit(
+        self,
+        ctx: "_TextContext",
+        rule: CompiledRule,
+        neg_pos: int,
+        subject_positions: list[int],
+        subject_sentences: set[tuple[int, int]],
+        suppressed: list[str],
+    ) -> bool:
+        """单次负面词出现是否构成有效命中；被抑制时把原因记入 `suppressed`。"""
+        # 否定优先判定：命中否定视为正向/中性表达，直接跳过
+        if rule.enable_negation and self._negated(ctx.text, neg_pos):
+            suppressed.append(f"否定:{rule.negative_word}")
+            return False
+
+        if rule.negative_word not in ctx.segment_words and self._is_foreign_compound(
+            neg_pos, rule.negative_word, ctx.segments
+        ):
+            suppressed.append(f"复合词:{rule.negative_word}")
+            return False
+
+        span = ctx.sentence_of(neg_pos)
+        if span not in subject_sentences:
+            distance = min(abs(neg_pos - pos) for pos in subject_positions)
+            if distance > rule.match_window:
+                return False
+
+        context = ctx.text[span[0]:span[1]]
+        # 疑问句抑制：提问是寻求信息，不构成负面断言（v1.7 增强）
+        if INTERROGATIVE_PATTERN.search(context):
+            suppressed.append(f"疑问句:{rule.negative_word}")
+            return False
+        if any(phrase and phrase in context for phrase in self.global_whitelist):
+            suppressed.append(f"白名单:{rule.negative_word}")
+            return False
+        if any(phrase and phrase in context for phrase in rule.whitelist):
+            suppressed.append(f"规则白名单:{rule.negative_word}")
+            return False
+        return True
 
 
 # ---------------------------------------------------------------- 进程内缓存

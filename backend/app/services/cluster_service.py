@@ -106,7 +106,133 @@ def create_cluster_task(
     return task
 
 
+def _load_corpus(
+    db: Session, window_start: datetime, window_end: datetime, min_sample: int
+) -> list[Any]:
+    """取时间窗内的有效样本（已分析且未被软删 / 误报）；样本不足直接抛业务异常。"""
+    rows = db.execute(
+        select(YuqingPost, YuqingAnalysis)
+        .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
+        .where(
+            stats.ANALYSIS_ALIVE_CONDITION,
+            *stats.effective_conditions(window_start, window_end),
+        )
+        .order_by(YuqingPost.publish_time)
+        .limit(MAX_DOCUMENTS)
+    ).all()
+    if len(rows) < min_sample:
+        raise E.BizError(
+            f"样本不足：时间窗内有效舆情 {len(rows)} 条，低于最小样本数 {min_sample}",
+            E.Err.PARAM_INVALID, 400,
+        )
+    return list(rows)
+
+
+def _corpus_texts(rows: list[Any]) -> list[str]:
+    """聚类输入的文本口径：标题 + 负面摘要 + 正文前 300 字。"""
+    return [
+        f"{post.title} {analysis.negative_summary or ''} {post.content[:300]}"
+        for post, analysis in rows
+    ]
+
+
+def _create_cluster(
+    db: Session,
+    task_id: int,
+    params: dict[str, Any],
+    window_start: datetime,
+    window_end: datetime,
+    *,
+    label: int,
+    members: list[Any],
+    name: str,
+    terms: list[str],
+) -> int:
+    """写入单个簇并回写成员的分析行，返回簇 id。"""
+    avg_risk = sum((analysis.risk_score or 0) for _, analysis in members) / len(members)
+    interactions = sum(
+        (post.likes or 0) + (post.comments or 0) * 1.5 + (post.shares or 0) * 2
+        for post, _ in members
+    )
+    heat = round(min(100.0, avg_risk * 0.6 + (math.log10(interactions + 1) / 4) * 40), 2)
+    trend = _trend_of([post.publish_time for post, _ in members if post.publish_time])
+
+    cluster = YuqingCluster(
+        event_id=members[0][0].event_id,
+        name=(name or "、".join(terms[:3]) or f"话题簇 {label + 1}")[:255],
+        keywords=",".join(terms[:8]),
+        heat=Decimal(str(heat)),
+        sample_count=len(members),
+        window_start=window_start,
+        window_end=window_end,
+        trend=trend,
+        algorithm=params.get("algorithm", "tfidf-kmeans"),
+        run_task_id=task_id,
+        summary=(
+            f"涵盖 {len(members)} 条舆情，平均风险分 {avg_risk:.0f}；"
+            f"关键词：{'、'.join(terms[:5])}"
+        ),
+    )
+    db.add(cluster)
+    db.flush()
+    db.execute(
+        YuqingAnalysis.__table__.update()
+        .where(YuqingAnalysis.post_id.in_([post.id for post, _ in members]))
+        .values(cluster_id=cluster.id)
+    )
+    return int(cluster.id)
+
+
+def _persist_clusters(
+    db: Session,
+    task_id: int,
+    params: dict[str, Any],
+    window_start: datetime,
+    window_end: datetime,
+    rows: list[Any],
+    labels: list[int],
+    cluster_names: dict[int, str],
+    top_terms: dict[int, list[str]],
+) -> list[int]:
+    """按标签分组落库：先清同窗口旧簇，再逐簇写入成员关联。"""
+    db.execute(
+        YuqingCluster.__table__.delete().where(
+            YuqingCluster.window_start == window_start,
+            YuqingCluster.window_end == window_end,
+        )
+    )
+    db.flush()
+
+    created: list[int] = []
+    for label in sorted(set(labels)):
+        member_index = [index for index, value in enumerate(labels) if value == label]
+        if not member_index:
+            continue
+        created.append(
+            _create_cluster(
+                db, task_id, params, window_start, window_end,
+                label=label,
+                members=[rows[index] for index in member_index],
+                name=cluster_names.get(label, ""),
+                terms=top_terms.get(label, []),
+            )
+        )
+    return created
+
+
+def _mark_failed(db: Session, task_id: int, message: str) -> None:
+    """把任务标记为失败并记录原因（回滚本次事务后单独提交）。"""
+    db.rollback()
+    task = db.get(AnalysisTask, task_id)
+    if task is not None:
+        task.status = "failed"
+        task.error_msg = message[:500]
+        task.finished_at = now()
+        db.commit()
+
+
 def run_clustering(task_id: int) -> None:
+    """聚类任务：取样本 → 向量化聚类 → 写入簇与成员关联（进度分 5/25/70/100 上报）。"""
     from app.db.session import session_scope
 
     with session_scope() as db:
@@ -123,111 +249,34 @@ def run_clustering(task_id: int) -> None:
         db.commit()
 
         try:
-            rows = db.execute(
-                select(YuqingPost, YuqingAnalysis)
-                .join(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
-                .where(
-                    stats.ANALYSIS_ALIVE_CONDITION,
-                    *stats.effective_conditions(window_start, window_end),
-                )
-                .order_by(YuqingPost.publish_time)
-                .limit(MAX_DOCUMENTS)
-            ).all()
-            sample_count = len(rows)
-            if sample_count < min_sample:
-                raise E.BizError(
-                    f"样本不足：时间窗内有效舆情 {sample_count} 条，低于最小样本数 {min_sample}",
-                    E.Err.PARAM_INVALID, 400,
-                )
-
+            rows = _load_corpus(db, window_start, window_end, min_sample)
             task.progress = 25
             db.commit()
 
-            texts = [
-                f"{post.title} {analysis.negative_summary or ''} {post.content[:300]}"
-                for post, analysis in rows
-            ]
-            labels, cluster_names, top_terms = _cluster(texts)
+            labels, cluster_names, top_terms = _cluster(_corpus_texts(rows))
             task.progress = 70
             db.commit()
 
-            # 清理同窗口旧簇，避免重复堆积
-            db.execute(
-                YuqingCluster.__table__.delete().where(
-                    YuqingCluster.window_start == window_start,
-                    YuqingCluster.window_end == window_end,
-                )
+            created = _persist_clusters(
+                db, task_id, params, window_start, window_end,
+                rows, labels, cluster_names, top_terms,
             )
-            db.flush()
-
-            created: list[int] = []
-            for label in sorted(set(labels)):
-                member_index = [index for index, value in enumerate(labels) if value == label]
-                if not member_index:
-                    continue
-                members = [rows[index] for index in member_index]
-                avg_risk = sum((analysis.risk_score or 0) for _, analysis in members) / len(members)
-                interactions = sum(
-                    (post.likes or 0) + (post.comments or 0) * 1.5 + (post.shares or 0) * 2
-                    for post, _ in members
-                )
-                heat = round(min(100.0, avg_risk * 0.6 + (math.log10(interactions + 1) / 4) * 40), 2)
-                trend = _trend_of([post.publish_time for post, _ in members if post.publish_time])
-                terms = top_terms.get(label, [])
-                name = cluster_names.get(label) or "、".join(terms[:3]) or f"话题簇 {label + 1}"
-
-                cluster = YuqingCluster(
-                    event_id=members[0][0].event_id,
-                    name=name[:255],
-                    keywords=",".join(terms[:8]),
-                    heat=Decimal(str(heat)),
-                    sample_count=len(members),
-                    window_start=window_start,
-                    window_end=window_end,
-                    trend=trend,
-                    algorithm=params.get("algorithm", "tfidf-kmeans"),
-                    run_task_id=task_id,
-                    summary=(
-                        f"涵盖 {len(members)} 条舆情，平均风险分 {avg_risk:.0f}；"
-                        f"关键词：{'、'.join(terms[:5])}"
-                    ),
-                )
-                db.add(cluster)
-                db.flush()
-                created.append(cluster.id)
-                db.execute(
-                    YuqingAnalysis.__table__.update()
-                    .where(YuqingAnalysis.post_id.in_([post.id for post, _ in members]))
-                    .values(cluster_id=cluster.id)
-                )
 
             task.status = "success"
             task.progress = 100
-            task.result_json = {"clusterIds": created, "sampleCount": sample_count}
+            task.result_json = {"clusterIds": created, "sampleCount": len(rows)}
             task.result_ref = ",".join(str(item) for item in created)
             task.finished_at = now()
             db.commit()
             logger.info(
                 "聚类任务完成",
-                extra={"taskId": task_id, "clusters": len(created), "samples": sample_count},
+                extra={"taskId": task_id, "clusters": len(created), "samples": len(rows)},
             )
         except E.BizError as exc:
-            db.rollback()
-            task = db.get(AnalysisTask, task_id)
-            if task is not None:
-                task.status = "failed"
-                task.error_msg = exc.message[:500]
-                task.finished_at = now()
-                db.commit()
+            _mark_failed(db, task_id, exc.message)
             logger.warning("聚类任务中断", extra={"taskId": task_id, "reason": exc.message})
         except Exception as exc:  # noqa: BLE001
-            db.rollback()
-            task = db.get(AnalysisTask, task_id)
-            if task is not None:
-                task.status = "failed"
-                task.error_msg = str(exc)[:500]
-                task.finished_at = now()
-                db.commit()
+            _mark_failed(db, task_id, str(exc))
             logger.exception("聚类任务失败", extra={"taskId": task_id})
             raise
 
