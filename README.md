@@ -166,7 +166,8 @@ yuqingfenxi-demo/
 
 ```bash
 cd backend
-python -m pytest -q                 # 单元 + 端到端，共 74 个用例
+python -m pytest -q                 # 单元 + 端到端，共 80 个用例
+python -m ruff check app tests scripts  # 静态检查（配置见 backend/ruff.toml）
 python scripts/smoke_test.py        # 真实启动服务并依次调用关键接口
 python scripts/fix_stuck_tasks.py   # 运维：清理进程重启后滞留的 queued/running 任务
 python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说明书默认口径（50/70/90）
@@ -177,13 +178,15 @@ python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说
   - `tests/test_scoring.py`（14 例）——等级映射、阈值开闭区间、传播趋势、确定性。
   - `tests/test_model_config.py`（8 例）——模型配置管理、密钥掩码与「当前使用」唯一性。
   - `tests/test_config_guards.py`（11 例）——弱口令 / 占位密钥的启动期 fail-fast 守卫。
+  - `tests/test_task_polling.py`（3 例）——异步任务轮询的截止时间语义（不依赖数据库）。
+  - `tests/test_ingest_terms.py`（3 例）——倒排表构造的过滤规则与 `pos` 定位（不依赖数据库）。
 - 端到端测试：`tests/test_api_flow.py`（32 例），覆盖 AC-001 ~ AC-015 抽样，含导入过滤与错误明细、误报与软删除、派单闭环与时间线、看板、检索、聚类、报表（含 PDF 中文字体）、配置密钥掩码、乐观锁冲突、批量逐条结果、操作日志。
-- 前端校验：`npm run type-check`（`vue-tsc --noEmit`）与 `npm run build`。
+- 前端校验：`npm run type-check`（`vue-tsc --noEmit`）与 `npm run build`（构建已内置类型检查）。
+- 静态检查：`python -m ruff check app tests scripts`（`backend/ruff.toml`，启用 E4/E7/E9 + F + I + B 规则）。
 
-> **测试数据依赖提醒**：`test_import_negative_only` 等用例的断言基于 `init_db.py` 默认种子词
-> （「深大」主题）。若演示库已执行 `seed_baiyun_keywords.py` 切换为「广东白云学院」主题（深大主体词被停用），
-> 该用例会因「主体词 + 负面词」不再命中而失败——属**数据依赖**，非代码回归；重跑 `init_db.py` 或同步调整
-> 用例样本词即可恢复。当前演示库状态下的实测为：74 用例 → 72 通过 / 1 失败（上述数据依赖）/ 1 跳过。
+> **用例与演示数据已解耦**：`test_import_negative_only` 会自建主体词与「主体词 + 负面词」规则、结束后清理，
+> 因此不再依赖 `init_db.py` 的「深大」种子词，`seed_baiyun_keywords.py` 切换主题后依然能跑。当前实测：
+> **80 用例 → 79 通过 / 1 跳过**（跳过项为 `test_cursor_pagination`：库中数据量不足以触发游标分页）。
 
 手工验收建议：登录 `admin` → 「监控列表 → 模拟造数」生成 300 条 → 观察只有负面命中入库、预警中心产生分级预警、看板图表更新 → 派单后以 `operator` 登录在「我的待办」流转并归档 → 在「报表中心」导出 PDF/Excel。
 
@@ -222,6 +225,7 @@ python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说
 | `EMBEDDING_PROBE_BGE` / `EMBEDDING_PROBE_TIMEOUT_SECONDS` | false / 30 | 是否在启动时探测本地语义模型（需已安装 `sentence-transformers` 且模型已缓存）。false 时使用零依赖哈希向量，**请求路径零阻塞** |
 | `DEFAULT_SILENCE_MINUTES` / `DASHBOARD_REFRESH_SECONDS` / `STAT_MATERIALIZE_MINUTES` | 30 / 30 / 5 | 预警静默期、看板轮询、统计预聚合物化周期 |
 | `TASK_WORKERS` | 4 | 后台线程池工作线程数 |
+| `INGEST_LLM_MAX_PER_TASK` | 5 | 单次导入/造数/采集任务最多调用 LLM 复核的条数，其余走规则打分；调大提升 AI 覆盖率但任务耗时按约 3s/条线性增长 |
 
 ---
 
