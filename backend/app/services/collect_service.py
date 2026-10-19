@@ -10,107 +10,45 @@
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Iterable, Protocol
 
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import errors as E
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.core.timeutil import day_start, now, parse_datetime, today
+from app.core.timeutil import day_start, now, today
 from app.db.session import session_scope
 from app.models.keyword import MonitorKeywordRule, MonitorNegativeWord, MonitorSubject
-from app.models.post import YuqingPost, YuqingPostTerm, YuqingSource
+from app.models.post import YuqingSource
 from app.models.task import CollectTask
-from app.services import alert_service, analysis_service, event_service
-from app.services.matcher import KeywordMatcher, MatchOutcome, get_matcher, invalidate_matcher, segment
+from app.services.ingest_parser import (  # noqa: F401  兼容旧导入路径（collect_service.X）
+    ALLOWED_EXT,
+    DEFAULT_FIELD_MAP,
+    MAX_AUTHOR,
+    MAX_TITLE,
+    IngestStats,
+    RawPost,
+    RowError,
+    build_rows,
+    normalize_platform,
+    read_tabular,
+    resolve_field_map,
+)
+from app.services.ingest_pipeline import (  # noqa: F401  兼容旧导入路径（collect_service.X）
+    _source_weight,
+    build_term_rows,
+    index_terms,
+    ingest_batch,
+)
+from app.services.matcher import get_matcher, invalidate_matcher
 
 logger = get_logger(__name__)
 
 #: 单次事务提交的行数（避免长事务与大内存占用）
 CHUNK_SIZE = 200
-#: 内容指纹批量探测的分片大小（避免单条 SQL 的 IN 参数过多）
-DEDUP_PROBE_CHUNK = 500
-#: 字段长度约束（EDGE-004）
-MAX_TITLE = 512
-MAX_AUTHOR = 128
-MAX_CONTENT = 5000
-#: 支持的文件扩展名
-ALLOWED_EXT = {".csv", ".xlsx", ".xls", ".txt"}
-
-#: 默认列名映射（中文表头 -> 标准字段）
-DEFAULT_FIELD_MAP: dict[str, str] = {
-    "标题": "title", "title": "title", "题目": "title",
-    "内容": "content", "正文": "content", "content": "content", "帖子内容": "content",
-    "作者": "author", "author": "author", "博主": "author", "发帖人": "author",
-    "平台": "platform", "来源": "platform", "platform": "platform", "来源平台": "platform",
-    "链接": "url", "url": "url", "地址": "url",
-    "发布时间": "publish_time", "publish_time": "publish_time", "时间": "publish_time", "发布日期": "publish_time",
-    "点赞": "likes", "likes": "likes", "点赞数": "likes",
-    "评论": "comments", "comments": "comments", "评论数": "comments",
-    "转发": "shares", "shares": "shares", "转发数": "shares", "分享": "shares",
-}
-REQUIRED_FIELDS = ("content",)
-
-
-# ---------------------------------------------------------------- 数据结构
-
-
-@dataclass
-class RawPost:
-    title: str = ""
-    content: str = ""
-    author: str | None = None
-    author_id: str | None = None
-    platform_code: str = "import"
-    url: str | None = None
-    publish_time: datetime | None = None
-    likes: int = 0
-    comments: int = 0
-    shares: int = 0
-    row_no: int = 0
-
-
-@dataclass
-class RowError:
-    row: int
-    column: str
-    reason: str
-    value: str = ""
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"row": self.row, "column": self.column, "reason": self.reason, "value": self.value[:80]}
-
-
-@dataclass
-class IngestStats:
-    total: int = 0
-    inserted: int = 0
-    unmatched: int = 0
-    duplicated: int = 0
-    skipped: int = 0
-    failed: int = 0
-    alerts: int = 0
-    #: 本任务中实际走 LLM 复核的条数（受 `INGEST_LLM_MAX_PER_TASK` 额度约束）
-    llm_used: int = 0
-    errors: list[RowError] = field(default_factory=list)
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "total": self.total,
-            "success": self.inserted,
-            "failed": self.failed,
-            "unmatched": self.unmatched,
-            "duplicated": self.duplicated,
-            "skipped": self.skipped,
-            "alerts": self.alerts,
-            "llmReviewed": self.llm_used,
-            "errors": [item.as_dict() for item in self.errors[:500]],
-        }
 
 
 # ---------------------------------------------------------------- 采集适配器协议
@@ -256,370 +194,6 @@ def run_adapter_task(code: str) -> dict[str, Any]:
             row.last_status = status
             db.commit()
     return result
-
-
-# ---------------------------------------------------------------- 解析
-
-
-def _decode_error(errors: str) -> bool:
-    return "codec" in errors or "decode" in errors
-
-
-def read_tabular(content: bytes, filename: str) -> tuple[list[str], list[dict[str, Any]]]:
-    """读取 CSV / Excel 为 (表头, 行字典列表)；自动探测 UTF-8 / GBK 编码。"""
-    import io
-    from pathlib import Path
-
-    import pandas as pd
-
-    suffix = Path(filename).suffix.lower()
-    if suffix not in ALLOWED_EXT:
-        raise E.unsupported_media(f"仅支持 {', '.join(sorted(ALLOWED_EXT))} 格式")
-
-    if suffix in {".csv", ".txt"}:
-        last_error: Exception | None = None
-        for encoding in ("utf-8-sig", "utf-8", "gbk", "gb18030"):
-            try:
-                frame = pd.read_csv(
-                    io.BytesIO(content), encoding=encoding, dtype=str, keep_default_na=False,
-                    on_bad_lines="skip",
-                )
-                break
-            except (UnicodeDecodeError, pd.errors.ParserError) as exc:  # type: ignore[attr-defined]
-                last_error = exc
-                continue
-            except Exception as exc:  # noqa: BLE001
-                last_error = exc
-                continue
-        else:
-            raise E.unsupported_media(
-                f"文件编码无法识别，请另存为 UTF-8 或 GBK 后重传（{last_error}）"
-            )
-    else:
-        try:
-            frame = pd.read_excel(io.BytesIO(content), dtype=str, keep_default_na=False)
-        except Exception as exc:  # noqa: BLE001
-            raise E.unsupported_media(f"Excel 解析失败：{exc}") from exc
-
-    frame.columns = [str(col).strip() for col in frame.columns]
-    headers = list(frame.columns)
-    rows = frame.to_dict(orient="records")
-    return headers, rows
-
-
-def resolve_field_map(headers: list[str], custom: dict[str, str] | None = None) -> dict[str, str]:
-    """将表头映射为标准字段名，冲突时忽略重复列。"""
-    mapping: dict[str, str] = {}
-    used: set[str] = set()
-    for header in headers:
-        field = (custom or {}).get(header) or DEFAULT_FIELD_MAP.get(header.strip())
-        if not field or field in used:
-            continue
-        mapping[header] = field
-        used.add(field)
-    missing = [field for field in REQUIRED_FIELDS if field not in used]
-    if missing:
-        raise E.param_invalid(
-            "缺少必填列：" + "、".join("正文/内容" if m == "content" else m for m in missing)
-            + f"；当前识别到的列：{headers[:12]}"
-        )
-    return mapping
-
-
-def _to_int(value: Any) -> int:
-    try:
-        text = str(value).strip().replace(",", "").replace("+", "")
-        if text.endswith("万"):
-            return int(float(text[:-1]) * 10000)
-        if text.endswith("k") or text.endswith("K"):
-            return int(float(text[:-1]) * 1000)
-        return int(float(text or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
-def normalize_platform(raw: Any, platform_map: dict[str, str]) -> str:
-    """把导入文件里的平台值归一到字典编码。
-
-    命中编码直接使用；命中中文名（如「校园墙」）转成对应编码；
-    未登记的自定义来源统一归入 `import`，避免中文名混入 platform_code 维度
-    导致按平台筛选失效、来源分布出现重复项。
-    """
-    value = str(raw or "").strip()
-    if not value:
-        return "import"
-    if value in platform_map:
-        return value
-    for code, name in platform_map.items():
-        if name == value:
-            return code
-    return "import"
-
-
-def build_rows(
-    rows: list[dict[str, Any]], mapping: dict[str, str], platform_map: dict[str, str]
-) -> tuple[list[RawPost], list[RowError]]:
-    """逐行转换为 RawPost，并收集行级错误（EDGE-004）。"""
-    posts: list[RawPost] = []
-    errors: list[RowError] = []
-    field_of = {v: k for k, v in mapping.items()}
-
-    for index, raw in enumerate(rows, start=2):  # 第 1 行为表头
-        title = str(raw.get(field_of.get("title", ""), "") or "").strip()
-        content = str(raw.get(field_of.get("content", ""), "") or "").strip()
-        author = str(raw.get(field_of.get("author", ""), "") or "").strip()
-        url = str(raw.get(field_of.get("url", ""), "") or "").strip()
-        platform_raw = str(raw.get(field_of.get("platform", ""), "") or "").strip()
-        publish_raw = str(raw.get(field_of.get("publish_time", ""), "") or "").strip()
-
-        if not content and not title:
-            errors.append(RowError(index, "content", "正文与标题均为空"))
-            continue
-        if len(title) > MAX_TITLE:
-            errors.append(RowError(index, "title", f"标题超过 {MAX_TITLE} 字", title))
-            continue
-        if len(author) > MAX_AUTHOR:
-            errors.append(RowError(index, "author", f"作者超过 {MAX_AUTHOR} 字", author))
-            continue
-        if url and not (url.startswith("http://") or url.startswith("https://")):
-            errors.append(RowError(index, "url", "链接必须以 http:// 或 https:// 开头", url))
-            continue
-        publish_time = None
-        if publish_raw:
-            publish_time = parse_datetime(publish_raw)
-            if publish_time is None:
-                errors.append(RowError(index, "publish_time", "时间格式无法识别", publish_raw))
-                continue
-
-        # platform_code 必须是字典编码（FR-011 按来源平台筛选、来源分布统计都依赖编码维度）
-        platform_code = normalize_platform(platform_raw, platform_map)
-
-        posts.append(
-            RawPost(
-                title=title,
-                content=content[:MAX_CONTENT],
-                author=author or None,
-                author_id=author or None,
-                platform_code=platform_code,
-                url=url or None,
-                publish_time=publish_time,
-                likes=_to_int(raw.get(field_of.get("likes", ""), 0)),
-                comments=_to_int(raw.get(field_of.get("comments", ""), 0)),
-                shares=_to_int(raw.get(field_of.get("shares", ""), 0)),
-                row_no=index,
-            )
-        )
-    return posts, errors
-
-
-# ---------------------------------------------------------------- 入库管线
-
-
-def _source_weight_map(db: Session) -> dict[str, float]:
-    """平台编码 / 名称 → 权重映射，批量入库时一次取回，避免逐条 SELECT。"""
-    rows = db.execute(
-        select(YuqingSource.code, YuqingSource.name, YuqingSource.weight).where(
-            YuqingSource.deleted_at.is_(None)
-        )
-    ).all()
-    weights: dict[str, float] = {}
-    for code, _name, weight in rows:
-        if code:
-            weights[str(code)] = float(weight or 1)
-    # 名称仅作兜底，且不覆盖编码权重（与原逐条实现「先编码后名称」的优先级一致）
-    for _code, name, weight in rows:
-        if name and str(name) not in weights:
-            weights[str(name)] = float(weight or 1)
-    return weights
-
-
-def _source_weight(db: Session, platform_code: str) -> float:
-    """单条入口（`post_service` 重算单条时使用）；批量场景请用 `_source_weight_map`。"""
-    return _source_weight_map(db).get(platform_code, 1.0)
-
-
-def build_term_rows(post_id: int, post: RawPost) -> list[dict[str, Any]]:
-    """构造倒排表行（纯计算：便于批量写入与单测）。"""
-    rows: list[dict[str, Any]] = []
-    for field_name, text in (("title", post.title), ("content", post.content), ("author", post.author or "")):
-        if not text:
-            continue
-        seen: set[str] = set()
-        for word, start, _ in segment(text):
-            word = word.strip()
-            if len(word) < 2 or word in seen or word.isdigit():
-                continue
-            seen.add(word)
-            rows.append({"post_id": post_id, "term": word[:64], "field": field_name, "pos": start})
-    return rows
-
-
-def index_terms(db: Session, post_id: int, post: RawPost) -> None:
-    """写入倒排表，支撑关键词检索与统计（R-05）。
-
-    公开 API：供采集入库与「重建索引」共同使用（原为私有函数 `_index_terms`）。
-    """
-    rows = build_term_rows(post_id, post)
-    if rows:
-        db.bulk_insert_mappings(YuqingPostTerm, rows)
-
-
-def _existing_dedup_hashes(db: Session, hashes: set[str]) -> set[str]:
-    """批量探测内容指纹是否已入库（分片 IN，避免单条 SQL 参数过多）。"""
-    found: set[str] = set()
-    items = list(hashes)
-    for start in range(0, len(items), DEDUP_PROBE_CHUNK):
-        chunk = items[start:start + DEDUP_PROBE_CHUNK]
-        found.update(
-            db.execute(select(YuqingPost.dedup_hash).where(YuqingPost.dedup_hash.in_(chunk))).scalars()
-        )
-    return found
-
-
-def ingest_batch(
-    db: Session,
-    posts: list[RawPost],
-    *,
-    matcher: KeywordMatcher,
-    task: CollectTask | None = None,
-    trigger_alert: bool = True,
-    stats: IngestStats | None = None,
-    llm_budget: int | None = None,
-) -> IngestStats:
-    """批量入库：匹配 -> 打分 -> 建事件 -> 触发预警。
-
-    三处逐条 SQL 收敛为整批一次：平台权重预取（`_source_weight_map`）、内容指纹
-    分片批量探测（`_existing_dedup_hashes`）、倒排行合并写入（`build_term_rows`）。
-
-    `llm_budget`：本次允许调用 LLM 复核的条数（None 取 `INGEST_LLM_MAX_PER_TASK`）。
-    额度耗尽后改用规则打分——逐条同步调用 LLM 会长期占满任务线程池，
-    导致聚类/报表等任务被饿死（NFR-004 / NFR-012）。
-    """
-    stats = stats or IngestStats(total=len(posts))
-    subject_counter: dict[int, int] = {}
-    word_counter: dict[str, int] = {}
-    weights = _source_weight_map(db)
-    budget = settings.INGEST_LLM_MAX_PER_TASK if llm_budget is None else max(0, int(llm_budget))
-
-    matched: list[tuple[RawPost, MatchOutcome, str, str, datetime]] = []
-    batch_hashes: set[str] = set()
-    for post in posts:
-        if not post.title and not post.content:
-            stats.skipped += 1
-            continue
-
-        match = matcher.match(post.title, post.content)
-        if not match.hit:
-            stats.unmatched += 1
-            continue
-
-        dedup_hash = event_service.compute_dedup_hash(
-            post.platform_code, post.author, post.title, post.content
-        )
-        if dedup_hash in batch_hashes:
-            stats.duplicated += 1
-            continue
-        batch_hashes.add(dedup_hash)
-        matched.append(
-            (
-                post,
-                match,
-                dedup_hash,
-                event_service.compute_event_id(match.subject_id, post.title, post.content),
-                post.publish_time or now(),
-            )
-        )
-
-    existing_hashes = _existing_dedup_hashes(db, batch_hashes) if batch_hashes else set()
-    term_rows: list[dict[str, Any]] = []
-
-    for post, match, dedup_hash, event_id, publish_time in matched:
-        if dedup_hash in existing_hashes:
-            stats.duplicated += 1
-            continue
-
-        entity = YuqingPost(
-            event_id=event_id,
-            title=post.title[:MAX_TITLE],
-            content=post.content,
-            author=post.author,
-            author_id=post.author_id,
-            platform_code=post.platform_code,
-            url=post.url,
-            publish_time=publish_time,
-            collect_time=now(),
-            likes=post.likes,
-            comments=post.comments,
-            shares=post.shares,
-            subject_id=match.subject_id,
-            matched_rule_id=match.rule_id,
-            matched_words=",".join(match.matched_words)[:512],
-            source_type="import" if task is None or task.type == "import" else task.type,
-            collect_task_id=task.id if task else None,
-            dedup_hash=dedup_hash,
-        )
-        # 使用 SAVEPOINT 隔离单行失败，避免 rollback 丢弃同批次已处理的数据
-        savepoint = db.begin_nested()
-        db.add(entity)
-        try:
-            db.flush()
-            savepoint.commit()
-        except IntegrityError:
-            savepoint.rollback()
-            stats.duplicated += 1
-            continue
-
-        use_llm = budget > 0
-        if use_llm:
-            budget -= 1
-            stats.llm_used += 1
-        analysis = analysis_service.analyze(
-            db, entity, match,
-            platform_weight=weights.get(post.platform_code, 1.0),
-            owner_dept=match.owner_dept,
-            use_llm=use_llm,
-        )
-        event_service.upsert_event(
-            db,
-            event_id=event_id,
-            subject_id=match.subject_id,
-            title=post.title or post.content[:60],
-            platform_code=post.platform_code,
-            publish_time=publish_time,
-            risk_score=analysis.risk_score,
-        )
-        term_rows.extend(build_term_rows(entity.id, post))
-
-        stats.inserted += 1
-        if match.subject_id:
-            subject_counter[match.subject_id] = subject_counter.get(match.subject_id, 0) + 1
-        for word in match.matched_words:
-            word_counter[word] = word_counter.get(word, 0) + 1
-
-        if trigger_alert:
-            result = alert_service.trigger(
-                db, post=entity, risk_score=analysis.risk_score, subject_id=match.subject_id
-            )
-            if result.get("triggered"):
-                stats.alerts += 1
-
-    if term_rows:
-        db.bulk_insert_mappings(YuqingPostTerm, term_rows)
-    db.flush()
-    if subject_counter:
-        for subject_id, count in subject_counter.items():
-            db.execute(
-                update(MonitorSubject)
-                .where(MonitorSubject.id == subject_id)
-                .values(hit_count=MonitorSubject.hit_count + count, last_hit_at=now())
-            )
-    for word, count in word_counter.items():
-        db.execute(
-            update(MonitorNegativeWord)
-            .where(MonitorNegativeWord.word == word)
-            .values(hit_count=MonitorNegativeWord.hit_count + count, last_hit_at=now())
-        )
-    return stats
 
 
 # ---------------------------------------------------------------- 任务编排
