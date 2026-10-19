@@ -44,7 +44,8 @@
 - **测试回路恢复**：MySQL 启动后 `python -m pytest -q` **全绿（80 用例 / 1 skip）**，`ERR-002` 端到端验证通过，`ERR-003` 不再 flaky。
 - **结构性拆分（P2）**：`collect_service.py` 由 **1042 行降到 640 行**，解析层与入库管线拆为 `ingest_parser.py` / `ingest_pipeline.py`；`ingest_batch`（145 行）拆成 4 个阶段函数。对外导入路径零改动。
 - **静态检查接入（P3→已做）**：`ruff` + `ruff.toml` + `requirements-dev.txt`，首跑 **46 项 → 0 项**；其中 `BaseAdapter` 补抽象方法、`report_service` 死变量、`.strip("  ")` 误用等属真实问题而非风格噪音。
-- **超长函数拆分（P2 续）**：本轮再拆 4 个核心函数——`matcher.match`（113 行）、`analysis_service.analyze`（86 行）、`alert_service.trigger`（97 行）、`cluster_service.run_clustering`（129 行）；超长函数从 10 个降到 **5 个**（另有 `alert_service.py` 因拆分后增行升至 833 行，见四）。
+- **超长函数拆分（P2 续）**：已累计拆掉 8 个核心函数——`matcher.match`（113）、`analysis_service.analyze`（86）、`alert_service.trigger`（97）、`cluster_service.run_clustering`（129）、`propagation_service.build_for_event` / `get_propagation`（89/90）、`dispatch_service.review`（92）、`keyword_service.recommend_negative_words`（84）。**业务代码中已无 >80 行函数**，仅剩 2 个一次性运维脚本。
+- **模块拆分（P2 续）**：通知通道抽到 `alert_notify.py`（166 行），`alert_service.py` 由 833 行回到 **694 行**。
 
 ## 二、实测验证结果
 
@@ -179,8 +180,8 @@
 ### 其余风险清单（不逐条展开）
 
 - ~~`QUA-001` `collect_service.py` 989 行~~ → ✅ **已拆分**：`ingest_parser.py`（解析与数据结构）+ `ingest_pipeline.py`（入库管线），`collect_service.py` 降至 **640 行**；原 `QUA-006`（`collect_service` 超长函数）随 `ingest_batch` 拆成 4 个阶段函数一并消除
-- `dispatch_service.review`（92 行）、`keyword_service.recommend_negative_words`（84 行）、`propagation_service.build_for_event` / `get_propagation`（89 / 90 行）仍超 80 行；两个 `backend/scripts/*` 的一次性脚本可跳过
-- ⚠️ `alert_service.py` 升至 **833 行**（超 800 阈值）：`trigger` 拆分新增了 3 个带文档的辅助函数，抵消了压缩量。建议下轮把 `_send_message / _send_email / _send_sms / _send_phone / dispatch_notifications` 抽到 `alert_notify.py`（约 −130 行），比继续在本文件里压更划算
+- ✅ 长文件与超长函数**已全部清零**（业务代码）：`alert_service.py` 抽 `alert_notify.py` 后 833 → **694 行**；`propagation_service` / `dispatch_service` / `keyword_service` 的 4 个 >80 行函数均已拆分
+- 仅剩 `backend/scripts/normalize_platform_codes.py` 与 `seed_baiyun_keywords.py` 各 1 个 >80 行函数——一次性运维脚本，**有意保留**
 - `QUA-002` / `QUA-011` / `QUA-015` 嵌套 ≥5 层分支（`core/security.py`、`post_service.py`、`scripts/smoke_test.py`）：用 guard clause 拉平，单条 1h
 
 ## 五、建议（Suggestion）—— 可维护性改进
@@ -228,7 +229,7 @@
 - **`ingest_batch` 拆分**：原 145 行的单体函数拆为 `_select_candidates`（纯计算匹配 + 批内去重）→ `_existing_dedup_hashes`（批量探测）→ `_write_candidate`（SAVEPOINT 落库 + 分析 + 预警）→ `_bump_counters`（命中回写），编排函数降到约 40 行，每个阶段独立可读、可改。
 - **兼容性**：`collect_service` 保留 `RawPost` / `IngestStats` / `build_rows` / `ingest_batch` / `index_terms` / `_source_weight` / `DEFAULT_FIELD_MAP` / `MAX_TITLE` 等符号的再导出，`api/v1/collect.py`、`search_service`、`post_service`、`adapters/base.py`、`scripts/` 的既有导入路径**零改动**。
 - **验证**：`compileall` = 0、导入图校验通过、`pytest -q` **80 passed / 1 skipped**。
-- **剩余**：其他模块仍有 5 个 >80 行的函数（`dispatch_service.review`、`keyword_service.recommend_negative_words`、`propagation_service` ×2、2 个脚本），按「拆一个 → 跑一次全量」继续；`backend/scripts/*` 的一次性脚本可跳过。
+- **剩余**：业务代码中已无 >80 行函数；仅 `backend/scripts/normalize_platform_codes.py` / `seed_baiyun_keywords.py` 各 1 个（一次性运维脚本，有意保留，不建议为指标拆脚本）。
 
 ## 六、依赖与结构健康度
 
@@ -264,8 +265,9 @@
 - [x] 接入 `ruff` 静态检查（首跑 46 项 → 0 项）
 - [x] `post_service.get_post_detail` 拆分（100 行 → 4 个函数，`QUA-008` 消除）
 - [x] 拆 `matcher.match`（113 行）/ `analysis_service.analyze`（86 行）/ `alert_service.trigger`（97 行）/ `cluster_service.run_clustering`（129 行）
-- [ ] 剩余 5 个超长函数（`dispatch_service.review`、`keyword_service.recommend_negative_words`、`propagation_service` ×2、2 个脚本）
-- [ ] `alert_service.py` 抽 `alert_notify.py`（通知发送器 + `dispatch_notifications`）
+- [x] 拆 `propagation_service.build_for_event` / `get_propagation`、`dispatch_service.review`、`keyword_service.recommend_negative_words`
+- [x] `alert_service.py` 抽 `alert_notify.py`（通知发送器 + 消息组装 + `dispatch_notifications`）——833 → 694 行
+- [x] 业务代码超长函数清零（仅剩 2 个运维脚本，有意保留）
 
 ### 🥉 锦上添花（P3）
 
@@ -356,6 +358,18 @@
 
 **复扫**：长函数 10 → **5**；`--diff` 相对修复前基线 resolved **12** / new 5 / worsened **0**。新增的 `alert_service.py` 833 行已写入四章待办（建议抽 `alert_notify.py`）。
 
+### 第 9 批：模块拆分 + 剩余超长函数清零
+
+| # | 处理项 | 拆分方式 | 验证 |
+|---|---|---|---|
+| 1 | 通知通道抽模块 | 新增 `alert_notify.py`（166 行）：4 个渠道发送器 + `_SENDERS` + `build_message`（消息组装）+ `dispatch_notifications`；`alert_service` 改为导入并再导出，行为不变 | `ruff` 自动清掉迁移后多余的 `smtplib`/`Header`/`MIMEText`/`SysMessage` 导入；`pytest` 全绿 |
+| 2 | `propagation_service.build_for_event`（89 行） | `_clear_graph` / `_node_key` / `_build_nodes` / `_build_edges`，编排 30 行 | `pytest` 全绿 |
+| 3 | `propagation_service.get_propagation`（90 行） | `_load_graph`（含「首次访问自动建图」）/ `_serialize_nodes` / `_serialize_edges`，编排 35 行 | 同上 |
+| 4 | `dispatch_service.review`（92 行） | `_review_timeline` / `_response_duration` / `_channel_effect`，编排 40 行 | 同上（顺带补上 `datetime` 导入，`ruff F821` 发现） |
+| 5 | `keyword_service.recommend_negative_words`（84 行） | `_subject_tokens` / `_existing_negative_words` / `_cooccurrence_candidates` / `_ai_candidates`，编排 35 行 | 同上 |
+
+**复扫**：长文件与超长函数（业务代码）**清零**，仅剩 2 个一次性脚本；`--diff` 相对基线 resolved **15** / new 5 / worsened **0**。新增项为 3 对页面骨架重复（配对噪声）与 2 条 PERF（循环内 `db.add`，属固有形态，见附录 B）。
+
 ### 复扫复测结论
 
 | 指标 | 结果 |
@@ -369,6 +383,7 @@
 | 第 6 批回归 | 拆分后 `pytest -q` = **80 passed / 1 skipped**，造数 13.95s、聚类 9.98s；`--diff` resolved **6** / worsened **0** |
 | 第 7 批复测 | `ruff check` = **All checks passed**、`compileall` = 0、`pytest -q` = **80 passed / 1 skipped**；复扫超长函数 10 → **9** |
 | 第 8 批复测 | `ruff check` = All checks passed、`pytest -q` = **80 passed / 1 skipped**（每拆完一个函数即跑一次全量）；超长函数 9 → **5** |
+| 第 9 批复测 | `ruff check` = All checks passed、`pytest -q` = **80 passed / 1 skipped**；长文件 0 / 业务代码超长函数 0；`--diff` resolved **15** / worsened **0** |
 | 后端端到端 | ⚠️ 未执行（MySQL 停机 + 无启动权限），已在 2.3 登记为待复测 |
 | 是否整批回滚 | 否——目标项已 resolved、无恶化，剩余检查项阻塞原因为环境 |
 
@@ -393,6 +408,7 @@ health = 100 - min(100, 10×P0 + 4×P1 + 1.5×P2 + 0.5×P3) × 0.7
 | `storage/reports/` 文件过多 | `backend/storage/`（65 个文件） | 整目录已忽略，非仓库问题 |
 | 疑似 N+1 | 循环内 `db.add` / HTTP 抓取 / 遍历已取回结果集 | 误报 |
 | 疑似 N+1（`PERF-007`） | `ingest_pipeline.py` 循环内 `db` 调用 | 误报：逐条落库是该管线的固有形态，跨行开销已批量化 |
+| 疑似 N+1（`PERF-001`） | `alert_notify.py` 循环内 `db.add` | 误报：按渠道写发送日志，每次发送必然一条记录 |
 | 脚本函数超长 | `backend/scripts/*` | 一次性运维脚本，可降级 |
 
 ### 附录 C：扫描统计与忽略项
