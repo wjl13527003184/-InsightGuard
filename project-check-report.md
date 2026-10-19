@@ -42,6 +42,7 @@
 - **入库管线批量化（P2）**：`ingest_batch` 中「平台权重 / 内容指纹 / 倒排行」三处逐条 SQL 收敛为整批一次，单条舆情入库的 SQL 往返由 **4~5 次降到约 2 次**（不含分析/事件/预警自身的读写）。
 - **批量入库的 LLM 复核改为按任务抽样（P2，实测最大收益）**：根因是「LLM 已启用 + 每条入库舆情同步调一次 DeepSeek（≈3s/条）」，既拖慢造数/导入，又长期占满 `TASK_WORKERS=4` 线程池饿死聚类任务（`ERR-003` 的真因）。改为新增 `INGEST_LLM_MAX_PER_TASK`（默认 5）、任务内跨分片共享额度，**造数 60 条 115.65s → 14.21s**。
 - **测试回路恢复**：MySQL 启动后 `python -m pytest -q` **全绿（80 用例 / 1 skip）**，`ERR-002` 端到端验证通过，`ERR-003` 不再 flaky。
+- **结构性拆分（P2）**：`collect_service.py` 由 **1042 行降到 640 行**，解析层与入库管线拆为 `ingest_parser.py` / `ingest_pipeline.py`；`ingest_batch`（145 行）拆成 4 个阶段函数。对外导入路径零改动。
 
 ## 二、实测验证结果
 
@@ -174,8 +175,8 @@
 
 ### 其余风险清单（不逐条展开）
 
-- `QUA-001` `backend/app/services/collect_service.py` 989 行，职责过载（采集调度 + 匹配 + 入库 + 预警）——建议按「调度 / 转换 / 入库」拆分，工作量 2~3h
-- `QUA-003`~`QUA-014` 13 个函数超 80 行（`alert_service` / `analysis_service` / `cluster_service` / `dispatch_service` / `keyword_service` / `matcher` / `post_service` / `propagation_service`）：建议先补测试再拆，单条 3h
+- ~~`QUA-001` `collect_service.py` 989 行~~ → ✅ **已拆分**：`ingest_parser.py`（解析与数据结构）+ `ingest_pipeline.py`（入库管线），`collect_service.py` 降至 **640 行**；原 `QUA-006`（`collect_service` 超长函数）随 `ingest_batch` 拆成 4 个阶段函数一并消除
+- `QUA-002`~`QUA-012` 仍有 10 个函数超 80 行（`alert_service` / `analysis_service` / `cluster_service` / `dispatch_service` / `keyword_service` / `matcher` / `post_service` / `propagation_service` / 2 个脚本）：逐条拆，单条约 3h
 - `QUA-002` / `QUA-011` / `QUA-015` 嵌套 ≥5 层分支（`core/security.py`、`post_service.py`、`scripts/smoke_test.py`）：用 guard clause 拉平，单条 1h
 
 ## 五、建议（Suggestion）—— 可维护性改进
@@ -210,24 +211,27 @@
 - **证据**：`backend/requirements.txt` 里 `sentence-transformers` / `faiss-cpu` 为注释状态（按设计可选，缺失时 `embedding_service` 捕获异常降级，符合「AI 与向量服务不阻塞请求链路」约束）
 - **状态**：✅ 已在该段追加说明——可选依赖不进入 pip 依赖树，缺失时降级为规则打分（`model_version = rule-fallback`），因此 `sentence_transformers` 出现在代码里但不在清单中属预期
 
-### 5.4 结构性拆分（QUA-001 / QUA-003~014）的推进状态
+### 5.4 结构性拆分（QUA-001 / QUA-006）—— ✅ 已完成
 
-- **前置条件已满足**：MySQL 启动后 `pytest -q` 全绿（80 用例，约 40s），具备了「拆一步 → 跑一次全量」的回归回路。
-- **本轮已完成**：
-  - `build_term_rows()`：从 `index_terms()` 抽出纯计算，3 条单测覆盖过滤规则与 `pos` 定位
-  - `_source_weight_map()` / `_existing_dedup_hashes()`：把逐条逻辑改成整批函数，可独立演进
-  - `alert_service.update_rules`：整批取回等级行，消除唯一成立的 N+1
-- **建议顺序**：
-  1. `collect_service` 模块级拆分（解析 / 入库 / 编排 / 造数 四个接缝在代码中已有分节注释），拆完即跑全量
-  2. 再按 `QUA-003`~`QUA-014` 逐条拆函数；`backend/scripts/*` 的一次性脚本可跳过
-- **风险提示**：`collect_service.ingest_batch` 是入库核心路径（幂等 / SAVEPOINT / 预警联动都在其中），拆分时应优先「移文件不改逻辑」，避免顺手改行为。
+- **拆分结果**（「移文件不改逻辑」，拆完即跑全量）：
+
+| 模块 | 行数 | 职责 |
+|---|---|---|
+| `app/services/collect_service.py` | 1042 → **640** | 任务编排（导入/造数/采集调度）、适配器注册与执行、任务查询、CSV 错误导出 |
+| `app/services/ingest_parser.py` | 新增（≈300） | `RawPost` / `RowError` / `IngestStats`、CSV/Excel 读取、表头映射、行级校验 |
+| `app/services/ingest_pipeline.py` | 新增（≈310） | 匹配 → 打分 → 事件 → 倒排 → 预警的落库管线 |
+
+- **`ingest_batch` 拆分**：原 145 行的单体函数拆为 `_select_candidates`（纯计算匹配 + 批内去重）→ `_existing_dedup_hashes`（批量探测）→ `_write_candidate`（SAVEPOINT 落库 + 分析 + 预警）→ `_bump_counters`（命中回写），编排函数降到约 40 行，每个阶段独立可读、可改。
+- **兼容性**：`collect_service` 保留 `RawPost` / `IngestStats` / `build_rows` / `ingest_batch` / `index_terms` / `_source_weight` / `DEFAULT_FIELD_MAP` / `MAX_TITLE` 等符号的再导出，`api/v1/collect.py`、`search_service`、`post_service`、`adapters/base.py`、`scripts/` 的既有导入路径**零改动**。
+- **验证**：`compileall` = 0、导入图校验通过、`pytest -q` **80 passed / 1 skipped**。
+- **剩余**：其他模块仍有 10 个 >80 行的函数（`QUA-002`~`QUA-012`），按「拆一个 → 跑一次全量」继续，`backend/scripts/*` 的一次性脚本可跳过。
 
 ## 六、依赖与结构健康度
 
 - 引用图：231 个节点 / 10 条依赖边（**边数偏低属解析局限**：未解析 `from app.*` 绝对导入与 `@/` 别名，不代表真实耦合稀疏）
 - 循环依赖：✅ 未发现
 - 入口候选：`backend/app/main.py`、`backend/tests/conftest.py`、`frontend/src/api/index.ts`、`frontend/src/main.ts`、`frontend/src/router/index.ts`、`frontend/src/stores/app.ts`
-- 目录结构：`backend/app`（api / core / models / services / tasks）+ `backend/scripts`（运维脚本）+ `backend/tests`；`frontend/src`（api / components / composables / router / stores / styles / utils / views）——分层清晰，`components` / `composables` / `utils` 已承担复用职责，本轮新增 `usePostDetail` 与全局工具类延续该约定
+- 目录结构：`backend/app`（api / core / models / services / tasks）+ `backend/scripts`（运维脚本）+ `backend/tests`；`services` 内按职责分为采集编排（`collect_service`）/ 解析（`ingest_parser`）/ 入库（`ingest_pipeline`）/ 分析（`analysis_service`）/ 匹配（`matcher`）等；`frontend/src`（api / components / composables / router / stores / styles / utils / views）——分层清晰，`components` / `composables` / `utils` 已承担复用职责，本轮新增 `usePostDetail` 与全局工具类延续该约定
 - 体积 Top 5（含文档与运行期产物）：`舆情监控系统-完整说明书.pdf` 445KB、`校园舆情分析工作流.png` 257KB、`code/uv.lock` 210KB、`backend/storage/reports/*.csv|pdf`
 
 ## 七、行动路线图
@@ -251,8 +255,9 @@
 
 - [x] `collect_service` 入库管线批量化（PERF-003 部分成立项）——逐条 SQL 收敛为整批一次
 - [x] 造数耗时归因并压到 20s 内（5.1）——实测 14.21s
-- [ ] `collect_service` 989 行模块级拆分（`QUA-001`）——回归回路已具备（`pytest` 40s 全绿），建议「移文件不改逻辑」优先
-- [ ] 超长函数（`QUA-003`~`014`）逐条处理——同上
+- [x] `collect_service` 模块级拆分（`QUA-001`）：1042 → 640 行，新增 `ingest_parser.py` / `ingest_pipeline.py`
+- [x] `ingest_batch` 超长函数拆分（原 `QUA-006`）：拆为 `_select_candidates` / `_write_candidate` / `_bump_counters`
+- [ ] 剩余 10 个 >80 行函数（`QUA-002`~`QUA-012`）逐条处理——「拆一个 → 跑一次全量」
 
 ### 🥉 锦上添花（P3）
 
@@ -310,6 +315,17 @@
 
 **回归**：`python -m pytest -q` → **80 passed / 1 skipped**（约 40s）、`compileall` = 0、`npm run type-check` = 0、`npm run build` = 0。
 
+### 第 6 批：结构性拆分（P2，`QUA-001` / `QUA-006`）
+
+| # | 处理项 | 改动文件 | 验证证据 |
+|---|---|---|---|
+| 1 | 抽出解析层：`RawPost` / `RowError` / `IngestStats` + CSV/Excel 读取、表头映射、行级校验、平台归一 | `app/services/ingest_parser.py`（新增 ≈300 行） | `compileall` = 0、`IMPORT-OK` |
+| 2 | 抽出入库管线：权重预取、倒排构造、指纹批量探测、`ingest_batch` | `app/services/ingest_pipeline.py`（新增 ≈310 行） | 同上 |
+| 3 | `ingest_batch`（145 行）拆为 `_select_candidates`（纯计算）/ `_write_candidate`（落库+分析+预警）/ `_bump_counters`（命中回写），编排约 40 行 | `ingest_pipeline.py` | `pytest -q` = 80 passed / 1 skipped |
+| 4 | `collect_service` 只保留编排 / 适配器 / 任务查询，并对被外部引用的符号做再导出；顺手清掉未使用的 `_decode_error` 与多余导入 | `collect_service.py`（**1042 → 640 行**） | `api/v1/collect.py`、`search_service`、`post_service`、`adapters/base.py`、`scripts/` 一行未改且测试全绿 |
+
+**复扫**：`QUA-001`（源文件过长）与 `collect_service` 超长函数两项消失（resolved 4 → **6**，worsened 0）；新增项为 3 对页面骨架重复（配对噪声，见四）与 1 条 `PERF-007`（`ingest_pipeline` 逐行落库，属固有设计，见附录 B）。
+
 ### 复扫复测结论
 
 | 指标 | 结果 |
@@ -320,6 +336,7 @@
 | 重跑受影响 check | `npm run type-check` = 0、`npm run build` = 0、`compileall` = 0、数据库无关单测 `6 passed`、导入图 `IMPORT-OK` |
 | 第 4 批复扫 | `--diff` 结果不变（resolved 4 / new 3 / worsened 0），说明批量化改造未引入新问题 |
 | 第 5 批回归 | `pytest -q` = **80 passed / 1 skipped**；`test_generate_and_list_posts` 115.65s → **14.21s**；`test_import_negative_only` 3.42~4.11s 通过；`test_cluster_task` 6.84s 通过 |
+| 第 6 批回归 | 拆分后 `pytest -q` = **80 passed / 1 skipped**，造数 13.95s、聚类 9.98s；`--diff` resolved **6** / worsened **0** |
 | 后端端到端 | ⚠️ 未执行（MySQL 停机 + 无启动权限），已在 2.3 登记为待复测 |
 | 是否整批回滚 | 否——目标项已 resolved、无恶化，剩余检查项阻塞原因为环境 |
 
@@ -343,6 +360,7 @@ health = 100 - min(100, 10×P0 + 4×P1 + 1.5×P2 + 0.5×P3) × 0.7
 | `*.log` 临时文件 | `backend/backend*.log`、`frontend.log` | 已被 `.gitignore` 覆盖，非仓库问题 |
 | `storage/reports/` 文件过多 | `backend/storage/`（65 个文件） | 整目录已忽略，非仓库问题 |
 | 疑似 N+1 | 循环内 `db.add` / HTTP 抓取 / 遍历已取回结果集 | 误报 |
+| 疑似 N+1（`PERF-007`） | `ingest_pipeline.py` 循环内 `db` 调用 | 误报：逐条落库是该管线的固有形态，跨行开销已批量化 |
 | 脚本函数超长 | `backend/scripts/*` | 一次性运维脚本，可降级 |
 
 ### 附录 C：扫描统计与忽略项
