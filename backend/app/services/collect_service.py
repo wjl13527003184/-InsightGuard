@@ -95,6 +95,8 @@ class IngestStats:
     skipped: int = 0
     failed: int = 0
     alerts: int = 0
+    #: 本任务中实际走 LLM 复核的条数（受 `INGEST_LLM_MAX_PER_TASK` 额度约束）
+    llm_used: int = 0
     errors: list[RowError] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -106,6 +108,7 @@ class IngestStats:
             "duplicated": self.duplicated,
             "skipped": self.skipped,
             "alerts": self.alerts,
+            "llmReviewed": self.llm_used,
             "errors": [item.as_dict() for item in self.errors[:500]],
         }
 
@@ -481,16 +484,22 @@ def ingest_batch(
     task: CollectTask | None = None,
     trigger_alert: bool = True,
     stats: IngestStats | None = None,
+    llm_budget: int | None = None,
 ) -> IngestStats:
     """批量入库：匹配 -> 打分 -> 建事件 -> 触发预警。
 
     三处逐条 SQL 收敛为整批一次：平台权重预取（`_source_weight_map`）、内容指纹
     分片批量探测（`_existing_dedup_hashes`）、倒排行合并写入（`build_term_rows`）。
+
+    `llm_budget`：本次允许调用 LLM 复核的条数（None 取 `INGEST_LLM_MAX_PER_TASK`）。
+    额度耗尽后改用规则打分——逐条同步调用 LLM 会长期占满任务线程池，
+    导致聚类/报表等任务被饿死（NFR-004 / NFR-012）。
     """
     stats = stats or IngestStats(total=len(posts))
     subject_counter: dict[int, int] = {}
     word_counter: dict[str, int] = {}
     weights = _source_weight_map(db)
+    budget = settings.INGEST_LLM_MAX_PER_TASK if llm_budget is None else max(0, int(llm_budget))
 
     matched: list[tuple[RawPost, MatchOutcome, str, str, datetime]] = []
     batch_hashes: set[str] = set()
@@ -560,10 +569,15 @@ def ingest_batch(
             stats.duplicated += 1
             continue
 
+        use_llm = budget > 0
+        if use_llm:
+            budget -= 1
+            stats.llm_used += 1
         analysis = analysis_service.analyze(
             db, entity, match,
             platform_weight=weights.get(post.platform_code, 1.0),
             owner_dept=match.owner_dept,
+            use_llm=use_llm,
         )
         event_service.upsert_event(
             db,
@@ -702,10 +716,13 @@ def run_import_task(task_id: int, posts: list[RawPost], sense_level: int | None 
 
         matcher = get_matcher(db, sense_level)
         stats = IngestStats()
+        llm_left = settings.INGEST_LLM_MAX_PER_TASK
         try:
             for start in range(0, len(posts), CHUNK_SIZE):
                 chunk = posts[start:start + CHUNK_SIZE]
-                ingest_batch(db, chunk, matcher=matcher, task=task, stats=stats)
+                used_before = stats.llm_used
+                ingest_batch(db, chunk, matcher=matcher, task=task, stats=stats, llm_budget=llm_left)
+                llm_left = max(0, llm_left - (stats.llm_used - used_before))
                 task.processed = min(task.total, (task.processed or 0) + len(chunk))
                 task.success = stats.inserted
                 task.failed = (len(task.error_detail or []) or 0) + 0
@@ -720,6 +737,7 @@ def run_import_task(task_id: int, posts: list[RawPost], sense_level: int | None 
                 "duplicated": stats.duplicated,
                 "skipped": stats.skipped,
                 "alerts": stats.alerts,
+                "llmReviewed": stats.llm_used,
             })
             task.ext_json = ext
             task.finished_at = now()
@@ -943,16 +961,23 @@ def run_generate_task(task_id: int) -> None:
             )
             matcher = get_matcher(db)
             stats = IngestStats()
+            llm_left = settings.INGEST_LLM_MAX_PER_TASK
             for start in range(0, len(posts), CHUNK_SIZE):
                 chunk = posts[start:start + CHUNK_SIZE]
-                ingest_batch(db, chunk, matcher=matcher, task=task, stats=stats)
+                used_before = stats.llm_used
+                ingest_batch(db, chunk, matcher=matcher, task=task, stats=stats, llm_budget=llm_left)
+                llm_left = max(0, llm_left - (stats.llm_used - used_before))
                 task.processed = min(task.total, (task.processed or 0) + len(chunk))
                 db.commit()
             task.success = stats.inserted
             task.unmatched = stats.unmatched
             task.processed = task.total
             task.status = "success"
-            task.ext_json = {"duplicated": stats.duplicated, "alerts": stats.alerts}
+            task.ext_json = {
+                "duplicated": stats.duplicated,
+                "alerts": stats.alerts,
+                "llmReviewed": stats.llm_used,
+            }
             task.finished_at = now()
             invalidate_matcher()
             logger.info(

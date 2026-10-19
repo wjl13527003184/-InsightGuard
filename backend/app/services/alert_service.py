@@ -124,11 +124,14 @@ def update_rules(db: Session, payloads: list[dict[str, Any]]) -> list[AlertRule]
             raise E.param_invalid(f"等级 {item['level']} 至少选择一个通知渠道")
     validate_rules(payloads)
 
+    # 预警等级通常只有 3~5 档，但仍一次性取回后按 level 建索引，避免逐档 SELECT
+    existing = {
+        str(row.level): row
+        for row in db.execute(select(AlertRule).where(AlertRule.deleted_at.is_(None))).scalars()
+    }
     result: list[AlertRule] = []
     for item in payloads:
-        row = db.execute(
-            select(AlertRule).where(AlertRule.level == item["level"], AlertRule.deleted_at.is_(None))
-        ).scalar_one_or_none()
+        row = existing.get(str(item["level"]))
         if row is None:
             row = AlertRule(level=item["level"])
             db.add(row)
