@@ -408,23 +408,81 @@ def keyword_stats(db: Session, *, days: int = 7, subject_id: int | None = None) 
     }
 
 
-def recommend_negative_words(db: Session, *, subject_id: int, top_n: int = 10) -> dict[str, Any]:
-    """基于语料共现词频推荐负面词；LLM 可用时用于筛选与命名（FR-009）。"""
-    subject = db.get(MonitorSubject, subject_id)
-    if subject is None or subject.deleted_at is not None:
-        raise E.not_found("主体词不存在")
-
+def _subject_tokens(subject: MonitorSubject) -> list[str]:
+    """主体词 + 别名（用户可能在别名里混用中英文逗号）。"""
     tokens = [subject.word]
     if subject.alias:
         tokens.extend(item.strip() for item in subject.alias.replace("，", ",").split(",") if item.strip())
+    return tokens
 
-    existing = {
+
+def _existing_negative_words(db: Session) -> set[str]:
+    """已存在的负面词集合，用于推荐时去重（含软删恢复前的记录）。"""
+    return {
         row
         for row in db.execute(
             select(MonitorNegativeWord.word).where(MonitorNegativeWord.deleted_at.is_(None))
         ).scalars()
     }
 
+
+def _cooccurrence_candidates(
+    contents: list[Any], exclude: set[str], top_n: int
+) -> list[dict[str, Any]]:
+    """共现词频统计：过滤单字、纯数字、停用词、主体词与已有负面词。"""
+    counter: Counter[str] = Counter()
+    for title, content in contents:
+        text = f"{title or ''} {content or ''}"
+        for word, _start, _end in segment(text):
+            if len(word) < 2 or word in STOPWORDS or word in exclude or word.isdigit():
+                continue
+            counter[word] += 1
+    return [{"word": word, "count": count} for word, count in counter.most_common(top_n * 3)]
+
+
+def _ai_candidates(
+    candidates: list[dict[str, Any]], existing: set[str], top_n: int
+) -> list[dict[str, Any]]:
+    """LLM 二次筛选与命名；不可用、返回非法或全被去重时返回空列表（由调用方回落词频结果）。"""
+    if not (llm.available() and candidates):
+        return []
+    candidate_text = "，".join(f"{item['word']}({item['count']})" for item in candidates)
+    prompt = (
+        "以下是从校园舆情语料中统计出的高频词，请挑选出真正具有负面语义倾向的词，"
+        f"最多 {top_n} 个，并为每个词给出权重(0.5-2.0)与分类(价格/卫生/服务/安全/其他)。\n"
+        f"候选词（词,出现次数）：{candidate_text}\n"
+        '仅输出 JSON，形如 {"words":[{"word":"太贵","weight":1.5,"category":"价格"}]}'
+    )
+    data = llm.chat_json(prompt, system="你是校园舆情分析助手，只输出 JSON。")
+    if not (data and isinstance(data.get("words"), list)):
+        return []
+    picked: list[dict[str, Any]] = []
+    for item in data["words"][:top_n]:
+        word = str(item.get("word", "")).strip()
+        if not word or word in existing:
+            continue
+        picked.append(
+            {
+                "word": word,
+                "weight": float(item.get("weight", 1) or 1),
+                "category": item.get("category") or "其他",
+                "source": "ai_recommend",
+            }
+        )
+    return picked
+
+
+def recommend_negative_words(db: Session, *, subject_id: int, top_n: int = 10) -> dict[str, Any]:
+    """基于语料共现词频推荐负面词；LLM 可用时用于筛选与命名（FR-009）。
+
+    降级口径：LLM 未启用、调用失败或结果全被去重时，直接返回词频候选
+    （`source=frequency`），不影响接口可用性。
+    """
+    subject = db.get(MonitorSubject, subject_id)
+    if subject is None or subject.deleted_at is not None:
+        raise E.not_found("主体词不存在")
+
+    existing = _existing_negative_words(db)
     contents = db.execute(
         select(YuqingPost.title, YuqingPost.content)
         .where(YuqingPost.deleted_at.is_(None), YuqingPost.subject_id == subject_id)
@@ -432,59 +490,24 @@ def recommend_negative_words(db: Session, *, subject_id: int, top_n: int = 10) -
         .limit(500)
     ).all()
 
-    counter: Counter[str] = Counter()
-    for title, content in contents:
-        text = f"{title or ''} {content or ''}"
-        for word, _start, _end in segment(text):
-            if len(word) < 2 or word in STOPWORDS or word in existing or word in tokens:
-                continue
-            if word.isdigit():
-                continue
-            counter[word] += 1
-
-    candidates = [{"word": word, "count": count} for word, count in counter.most_common(top_n * 3)]
-    source = "frequency"
-    note = "基于共现词频统计推荐（AI 增强未启用或调用失败）"
-
-    if llm.available() and candidates:
-        candidate_text = "，".join(f"{item['word']}({item['count']})" for item in candidates)
-        prompt = (
-            "以下是从校园舆情语料中统计出的高频词，请挑选出真正具有负面语义倾向的词，"
-            f"最多 {top_n} 个，并为每个词给出权重(0.5-2.0)与分类(价格/卫生/服务/安全/其他)。\n"
-            f"候选词（词,出现次数）：{candidate_text}\n"
-            '仅输出 JSON，形如 {"words":[{"word":"太贵","weight":1.5,"category":"价格"}]}'
-        )
-        data = llm.chat_json(prompt, system="你是校园舆情分析助手，只输出 JSON。")
-        if data and isinstance(data.get("words"), list):
-            picked = []
-            for item in data["words"][:top_n]:
-                word = str(item.get("word", "")).strip()
-                if not word or word in existing:
-                    continue
-                picked.append(
-                    {
-                        "word": word,
-                        "weight": float(item.get("weight", 1) or 1),
-                        "category": item.get("category") or "其他",
-                        "source": "ai_recommend",
-                    }
-                )
-            if picked:
-                return {
-                    "subjectId": subject_id,
-                    "subjectWord": subject.word,
-                    "sampleSize": len(contents),
-                    "source": "ai",
-                    "note": "由 DeepSeek 基于共现词与语义筛选",
-                    "candidates": picked,
-                }
+    candidates = _cooccurrence_candidates(contents, existing | set(_subject_tokens(subject)), top_n)
+    picked = _ai_candidates(candidates, existing, top_n)
+    if picked:
+        return {
+            "subjectId": subject_id,
+            "subjectWord": subject.word,
+            "sampleSize": len(contents),
+            "source": "ai",
+            "note": "由 DeepSeek 基于共现词与语义筛选",
+            "candidates": picked,
+        }
 
     return {
         "subjectId": subject_id,
         "subjectWord": subject.word,
         "sampleSize": len(contents),
-        "source": source,
-        "note": note,
+        "source": "frequency",
+        "note": "基于共现词频统计推荐（AI 增强未启用或调用失败）",
         "candidates": [
             {"word": item["word"], "weight": 1.0, "category": "其他", "source": "manual", "count": item["count"]}
             for item in candidates[:top_n]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func, select
@@ -317,6 +317,63 @@ def list_archives(
     return list_orders(db, filters, page, page_size)
 
 
+def _review_timeline(
+    posts: list[YuqingPost], alerts: list[AlertRecord], orders: list[DispatchOrder]
+) -> list[dict[str, Any]]:
+    """把舆情、预警、派单/回复/归档拍平成一条按时间排序的事件流。"""
+    timeline: list[dict[str, Any]] = []
+    for post in posts:
+        timeline.append({
+            "type": "post", "time": post.publish_time.strftime("%Y-%m-%d %H:%M:%S") if post.publish_time else None,
+            "title": f"平台「{post.platform_code}」新增舆情", "detail": (post.title or post.content)[:80],
+        })
+    for alert in alerts:
+        timeline.append({
+            "type": "alert", "time": alert.created_at.strftime("%Y-%m-%d %H:%M:%S") if alert.created_at else None,
+            "title": f"触发 {alert.level} 级预警（风险分 {alert.risk_score}）",
+            "detail": f"渠道：{alert.channels}，状态：{STATUS_NAMES.get(alert.status, alert.status)}",
+        })
+    for order in orders:
+        timeline.append({
+            "type": "dispatch", "time": order.created_at.strftime("%Y-%m-%d %H:%M:%S") if order.created_at else None,
+            "title": f"派单至 {order.dept}（{order.order_no}）", "detail": order.remark or "",
+        })
+        if order.replied_at:
+            timeline.append({
+                "type": "reply", "time": order.replied_at.strftime("%Y-%m-%d %H:%M:%S"),
+                "title": "处置完成并回复", "detail": order.remark or "",
+            })
+        if order.archived_at:
+            timeline.append({
+                "type": "archive", "time": order.archived_at.strftime("%Y-%m-%d %H:%M:%S"),
+                "title": "工单归档", "detail": "",
+            })
+    timeline.sort(key=lambda item: item["time"] or "")
+    return timeline
+
+
+def _response_duration(orders: list[DispatchOrder], first_seen: datetime | None) -> dict[str, Any] | None:
+    """首个回复时间 - 首次出现时间；没有回复则不产出（避免把「未处置」算成 0 耗时）。"""
+    reply_times = [order.replied_at for order in orders if order.replied_at]
+    if not reply_times:
+        return None
+    delta: timedelta = min(reply_times) - (first_seen or now())
+    seconds = int(delta.total_seconds())
+    return {"seconds": seconds, "text": f"{seconds // 3600}小时{seconds % 3600 // 60}分钟"}
+
+
+def _channel_effect(send_logs: list[Any]) -> dict[str, dict[str, int]]:
+    """按渠道汇总发送效果（总数 / 成功 / 失败 / 模拟）。"""
+    stats: dict[str, dict[str, int]] = {}
+    for log in send_logs:
+        stat = stats.setdefault(log.channel, {"total": 0, "success": 0, "failed": 0, "simulated": 0})
+        stat["total"] += 1
+        stat["success"] += 1 if log.status == "success" else 0
+        stat["failed"] += 1 if log.status == "failed" else 0
+        stat["simulated"] += 1 if log.is_simulated else 0
+    return stats
+
+
 def review(db: Session, event_id: str) -> dict[str, Any]:
     """事件复盘视图：时间线、处置耗时、通知渠道效果（FR-045）。"""
     posts = db.execute(
@@ -347,54 +404,8 @@ def review(db: Session, event_id: str) -> dict[str, Any]:
         select(AlertSendLog).where(AlertSendLog.alert_id.in_([a.id for a in alerts] or [0]))
     ).scalars().all()
 
-    timeline: list[dict[str, Any]] = []
-    for post in posts:
-        timeline.append({
-            "type": "post", "time": post.publish_time.strftime("%Y-%m-%d %H:%M:%S") if post.publish_time else None,
-            "title": f"平台「{post.platform_code}」新增舆情", "detail": (post.title or post.content)[:80],
-        })
-    for alert in alerts:
-        timeline.append({
-            "type": "alert", "time": alert.created_at.strftime("%Y-%m-%d %H:%M:%S") if alert.created_at else None,
-            "title": f"触发 {alert.level} 级预警（风险分 {alert.risk_score}）",
-            "detail": f"渠道：{alert.channels}，状态：{STATUS_NAMES.get(alert.status, alert.status)}",
-        })
-    for order in orders:
-        timeline.append({
-            "type": "dispatch", "time": order.created_at.strftime("%Y-%m-%d %H:%M:%S") if order.created_at else None,
-            "title": f"派单至 {order.dept}（{order.order_no}）", "detail": order.remark or "",
-        })
-        if order.replied_at:
-            timeline.append({
-                "type": "reply", "time": order.replied_at.strftime("%Y-%m-%d %H:%M:%S"),
-                "title": "处置完成并回复", "detail": order.remark or "",
-            })
-        if order.archived_at:
-            timeline.append({
-                "type": "archive", "time": order.archived_at.strftime("%Y-%m-%d %H:%M:%S"),
-                "title": "工单归档", "detail": "",
-            })
-    timeline.sort(key=lambda item: item["time"] or "")
-
     first_seen = min((post.publish_time or post.collect_time) for post in posts)
     closed = [order.archived_at for order in orders if order.archived_at]
-    reply_times = [order.replied_at for order in orders if order.replied_at]
-    duration = None
-    if reply_times:
-        delta: timedelta = min(reply_times) - (first_seen or now())
-        duration = {
-            "seconds": int(delta.total_seconds()),
-            "text": f"{int(delta.total_seconds() // 3600)}小时{int(delta.total_seconds() % 3600 // 60)}分钟",
-        }
-
-    channel_stats: dict[str, dict[str, int]] = {}
-    for log in send_logs:
-        stat = channel_stats.setdefault(log.channel, {"total": 0, "success": 0, "failed": 0, "simulated": 0})
-        stat["total"] += 1
-        stat["success"] += 1 if log.status == "success" else 0
-        stat["failed"] += 1 if log.status == "failed" else 0
-        stat["simulated"] += 1 if log.is_simulated else 0
-
     return {
         "eventId": event_id,
         "postCount": len(posts),
@@ -403,9 +414,9 @@ def review(db: Session, event_id: str) -> dict[str, Any]:
         "orderCount": len(orders),
         "firstSeenAt": first_seen.strftime("%Y-%m-%d %H:%M:%S") if first_seen else None,
         "archivedAt": max(closed).strftime("%Y-%m-%d %H:%M:%S") if closed else None,
-        "responseDuration": duration,
-        "channelEffect": channel_stats,
-        "timeline": timeline,
+        "responseDuration": _response_duration(orders, first_seen),
+        "channelEffect": _channel_effect(send_logs),
+        "timeline": _review_timeline(posts, alerts, orders),
     }
 
 

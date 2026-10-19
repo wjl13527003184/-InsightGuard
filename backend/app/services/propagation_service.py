@@ -56,16 +56,8 @@ def _kol_threshold(scores: list[float]) -> float:
     return max(KOL_MIN_SCORE, float(np.percentile(scores, 90)))
 
 
-def build_for_event(db: Session, event_id: str) -> dict[str, Any]:
-    """重建事件的传播图（幂等：先清理旧节点与边）。"""
-    posts = db.execute(
-        select(YuqingPost)
-        .where(YuqingPost.event_id == event_id, YuqingPost.deleted_at.is_(None))
-        .order_by(YuqingPost.publish_time)
-    ).scalars().all()
-    if not posts:
-        return {"eventId": event_id, "nodes": [], "edges": [], "built": False, "note": "事件下暂无有效舆情"}
-
+def _clear_graph(db: Session, event_id: str) -> None:
+    """清理事件旧节点与边，保证重建幂等。"""
     db.execute(
         YuqingPropagationNode.__table__.delete().where(YuqingPropagationNode.event_id == event_id)
     )
@@ -73,13 +65,22 @@ def build_for_event(db: Session, event_id: str) -> dict[str, Any]:
         YuqingPropagationEdge.__table__.delete().where(YuqingPropagationEdge.event_id == event_id)
     )
 
-    influences = _normalize([raw_influence(post.likes, post.comments, post.shares) for post in posts])
-    threshold = _kol_threshold(influences)
 
+def _node_key(post: YuqingPost) -> str:
+    """作者节点键：优先 author_id，其次昵称，匿名时用舆情 id 兜底。"""
+    return (post.author_id or post.author or f"匿名#{post.id}")[:128]
+
+
+def _build_nodes(
+    db: Session,
+    event_id: str,
+    posts: list[YuqingPost],
+    influences: list[float],
+    threshold: float,
+) -> tuple[dict[str, YuqingPropagationNode], dict[str, YuqingPropagationNode]]:
+    """建立「平台节点（depth=0）+ 作者节点（depth=1）」，同键合并并取最大影响力。"""
     platform_nodes: dict[str, YuqingPropagationNode] = {}
     author_nodes: dict[str, YuqingPropagationNode] = {}
-    nodes: list[YuqingPropagationNode] = []
-    edges: list[YuqingPropagationEdge] = []
 
     for post, influence in zip(posts, influences, strict=False):
         platform = post.platform_code or "unknown"
@@ -93,7 +94,7 @@ def build_for_event(db: Session, event_id: str) -> dict[str, Any]:
         platform_node = platform_nodes[platform]
         platform_node.influence_score = max(float(platform_node.influence_score or 0), influence)
 
-        author_key = (post.author_id or post.author or f"匿名#{post.id}")[:128]
+        author_key = _node_key(post)
         if author_key not in author_nodes:
             node = YuqingPropagationNode(
                 event_id=event_id, post_id=post.id, node_type="author", node_key=author_key,
@@ -108,11 +109,20 @@ def build_for_event(db: Session, event_id: str) -> dict[str, Any]:
             node.is_kol = 1 if float(node.influence_score) >= threshold else node.is_kol
 
     db.flush()
-    nodes = list(platform_nodes.values()) + list(author_nodes.values())
+    return platform_nodes, author_nodes
 
+
+def _build_edges(
+    db: Session,
+    event_id: str,
+    posts: list[YuqingPost],
+    author_nodes: dict[str, YuqingPropagationNode],
+    platform_nodes: dict[str, YuqingPropagationNode],
+) -> list[YuqingPropagationEdge]:
+    """作者节点 → 平台节点的有向边，`volume` 用原始互动量（未归一）。"""
+    edges: list[YuqingPropagationEdge] = []
     for post in posts:
-        author_key = (post.author_id or post.author or f"匿名#{post.id}")[:128]
-        author_node = author_nodes.get(author_key)
+        author_node = author_nodes.get(_node_key(post))
         platform_node = platform_nodes.get(post.platform_code or "unknown")
         if author_node is None or platform_node is None:
             continue
@@ -128,53 +138,57 @@ def build_for_event(db: Session, event_id: str) -> dict[str, Any]:
     if edges:
         db.add_all(edges)
     db.flush()
+    return edges
 
+
+def build_for_event(db: Session, event_id: str) -> dict[str, Any]:
+    """重建事件的传播图（幂等：先清理旧节点与边）。"""
+    posts = db.execute(
+        select(YuqingPost)
+        .where(YuqingPost.event_id == event_id, YuqingPost.deleted_at.is_(None))
+        .order_by(YuqingPost.publish_time)
+    ).scalars().all()
+    if not posts:
+        return {"eventId": event_id, "nodes": [], "edges": [], "built": False, "note": "事件下暂无有效舆情"}
+
+    _clear_graph(db, event_id)
+    influences = _normalize([raw_influence(post.likes, post.comments, post.shares) for post in posts])
+    threshold = _kol_threshold(influences)
+    platform_nodes, author_nodes = _build_nodes(db, event_id, posts, influences, threshold)
+    edges = _build_edges(db, event_id, posts, author_nodes, platform_nodes)
+
+    # 平台节点的影响力在聚合后才确定，KOL 判定放到最后统一刷新
     for node in platform_nodes.values():
         node.is_kol = 1 if float(node.influence_score or 0) >= threshold else node.is_kol
 
+    node_count = len(platform_nodes) + len(author_nodes)
     logger.info(
         "传播图已重建",
-        extra={"eventId": event_id, "nodes": len(nodes), "edges": len(edges), "kolThreshold": threshold},
+        extra={"eventId": event_id, "nodes": node_count, "edges": len(edges), "kolThreshold": threshold},
     )
     return {
         "eventId": event_id,
         "built": True,
-        "nodeCount": len(nodes),
+        "nodeCount": node_count,
         "edgeCount": len(edges),
         "kolThreshold": threshold,
     }
 
 
-def get_propagation(
-    db: Session,
-    post_id: int,
-    *,
-    depth: int = 2,
-    min_influence: float = 0.0,
-    rebuild_if_empty: bool = True,
-) -> dict[str, Any]:
-    post = db.get(YuqingPost, post_id)
-    if post is None or post.deleted_at is not None:
-        raise E.not_found("舆情不存在或已删除")
-
-    event_id = post.event_id
-    if not event_id:
-        return {
-            "postId": post_id, "eventId": None, "nodes": [], "edges": [], "kols": [],
-            "platformDistribution": [], "trend": "未知",
-            "note": "该舆情尚未归并到事件，暂无传播数据",
-        }
-
-    node_rows = db.execute(
-        select(YuqingPropagationNode)
-        .where(YuqingPropagationNode.event_id == event_id, YuqingPropagationNode.depth <= depth)
-    ).scalars().all()
-    if not node_rows and rebuild_if_empty:
-        build_for_event(db, event_id)
-        node_rows = db.execute(
+def _load_graph(
+    db: Session, event_id: str, depth: int, rebuild_if_empty: bool
+) -> tuple[list[YuqingPropagationNode], list[YuqingPropagationEdge]]:
+    """取事件传播图；为空且允许时自动重建一次（首次访问事件详情即建图）。"""
+    def query_nodes() -> list[YuqingPropagationNode]:
+        return db.execute(
             select(YuqingPropagationNode)
             .where(YuqingPropagationNode.event_id == event_id, YuqingPropagationNode.depth <= depth)
         ).scalars().all()
+
+    node_rows = query_nodes()
+    if not node_rows and rebuild_if_empty:
+        build_for_event(db, event_id)
+        node_rows = query_nodes()
 
     node_ids = [node.id for node in node_rows]
     edge_rows = (
@@ -188,8 +202,12 @@ def get_propagation(
         if node_ids
         else []
     )
+    return node_rows, edge_rows
 
-    nodes = [
+
+def _serialize_nodes(node_rows: list[YuqingPropagationNode], min_influence: float) -> list[dict[str, Any]]:
+    """节点序列化；`category` 供前端着色：平台 0 / KOL 1 / 普通作者 2。"""
+    return [
         {
             "id": node.id,
             "type": node.node_type,
@@ -204,8 +222,13 @@ def get_propagation(
         for node in node_rows
         if float(node.influence_score or 0) >= min_influence
     ]
-    visible_ids = {node["id"] for node in nodes}
-    edges = [
+
+
+def _serialize_edges(
+    edge_rows: list[YuqingPropagationEdge], visible_ids: set[int]
+) -> list[dict[str, Any]]:
+    """边序列化；只保留两端都通过影响力过滤的边，避免图里出现悬空引用。"""
+    return [
         {
             "source": edge.source_node_id,
             "target": edge.target_node_id,
@@ -216,6 +239,31 @@ def get_propagation(
         if edge.source_node_id in visible_ids and edge.target_node_id in visible_ids
     ]
 
+
+def get_propagation(
+    db: Session,
+    post_id: int,
+    *,
+    depth: int = 2,
+    min_influence: float = 0.0,
+    rebuild_if_empty: bool = True,
+) -> dict[str, Any]:
+    """舆情详情页的传播视图：节点 / 边 / KOL / 平台分布 / 趋势。"""
+    post = db.get(YuqingPost, post_id)
+    if post is None or post.deleted_at is not None:
+        raise E.not_found("舆情不存在或已删除")
+
+    event_id = post.event_id
+    if not event_id:
+        return {
+            "postId": post_id, "eventId": None, "nodes": [], "edges": [], "kols": [],
+            "platformDistribution": [], "trend": "未知",
+            "note": "该舆情尚未归并到事件，暂无传播数据",
+        }
+
+    node_rows, edge_rows = _load_graph(db, event_id, depth, rebuild_if_empty)
+    nodes = _serialize_nodes(node_rows, min_influence)
+    edges = _serialize_edges(edge_rows, {node["id"] for node in nodes})
     kols = sorted(
         [node for node in nodes if node["isKol"] and node["type"] == "author"],
         key=lambda item: item["influenceScore"],
