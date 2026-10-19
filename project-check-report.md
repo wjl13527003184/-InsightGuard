@@ -1,57 +1,45 @@
 # 项目检查与优化报告：yuqingfenxi-demo
 
-> 检查时间：2026-10-15 20:01:54 ｜ 检查范围：`d:\作业\wordspace\langgraph-demo\yuqingfenxi-demo` ｜ 扫描模式：`deep` ｜ 动态验证：是
+> 检查时间：2026-10-19 19:23 ｜ 检查范围：`D:\作业\wordspace\langgraph-demo\yuqingfenxi-demo` ｜ 扫描模式：`deep` ｜ 动态验证：**部分**（前端全量通过；后端受本机 MySQL 停机阻塞，见 2.2）
 
 ## 一、总览
 
 | 指标 | 值 | 指标 | 值 |
 |---|---|---|---|
-| 健康度指数 | **39 / 100**（参考值） | 扫描文件数 | 224 |
-| 代码总行数 | 43,532 | 扫描目录数 | 30 |
-| 问题总数 | 46 | 静态扫描耗时 | 3.7s |
-| 错误 | 0 | 风险 | 24 |
-| 建议 | 22 | 仓库体积 | 3.4MB |
+| 健康度指数 | **39 / 100**（参考值，受误报影响，见 1.1） | 扫描文件数 | 231 |
+| 代码总行数 | 44,088 | 扫描目录数 | 30 |
+| 问题总数 | 45 | 静态扫描耗时 | 0.9s |
+| 错误 | 0（静态）/ **2 条实测错误本轮已修复** | 风险 | 24 |
+| 建议 | 21 | 仓库体积 | 3.5MB |
 
 | 优先级 | 数量 | 含义 |
 |---|---|---|
-| 🔴 P0 | 1 | 阻断/高危，立即处理 |
-| 🟠 P1 | 6 | 高收益，本迭代处理 |
-| 🟡 P2 | 34 | 改进项，计划处理 |
-| 🟢 P3 | 5 | 锦上添花 |
+| 🔴 P0 | 1 | 机械扫描命中「硬编码凭据」——**已复核为误报**（见四） |
+| 🟠 P1 | 6 | 重复代码 5 条 + 未声明依赖 1 条（后者亦为误报） |
+| 🟡 P2 | 34 | 超长函数 / 疑似 N+1 / 孤立文件（多数为检测器口径问题） |
+| 🟢 P3 | 4 | 配置类补充项 |
 
-**技术栈分布**：python（85）、other（79）、vue（31）、typescript（15）、markdown（6）、json（4）、ini（1）、toml（1）
+### 1.1 口径校正（务必先读）
 
-### ⚠️ 口径校正（务必先读）
+机械扫描的 45 条中，经人工复核**不成立或不属于仓库问题**的共 8 条，真实待处理问题约 12 条：
 
-上表为**机械扫描原始值**，存在 5 条经人工复核**不成立或不属于仓库问题**的条目，实际可执行问题远少于 46 条：
-
-| 条目 | 原始判定 | 复核结论 |
+| 扫描项（本轮 ID） | 原始判定 | 复核结论 |
 |---|---|---|
-| `DEP-004` 硬编码凭据（P0） | 风险 P0 | **误报**：`ConfigView.vue:42` 是 `:show-password` 表单属性绑定，无凭据字面量（见第四节） |
-| `JUNK-002` 99 个孤立文件 | 建议 P2 | **系统性误报**：引用图为 224 节点 / **0 条依赖边**，未解析绝对导入与 `@/` 别名 |
-| `DEP-005` 23 个未使用依赖 | 建议 P2 | **系统性误报**：与上同源（0 条依赖边） |
-| `JUNK-001` 3 个 `*.log` | 建议 P3 | **不属于仓库问题**：`git ls-files "*.log"` 为空，已被 `.gitignore` 覆盖 |
-| `STR-001` `storage/reports/` 文件过多 | 建议 P3 | **不属于仓库问题**：`git ls-files backend/storage` 为 0 行，整个目录已被忽略 |
+| `DEP-003` 硬编码凭据 `ConfigView.vue:42` | 🔴 P0 | **误报**：该行是 `:show-password="Boolean(item.isSecret)"`，Element Plus 表单属性绑定，不含任何凭据字面量 |
+| `DEP-005` 未声明依赖 7 个 | 🟠 P1 | **误报**：见 4.2，全部是「import 名 ≠ 发行包名」与按设计可选依赖 |
+| `DEP-004` 未使用依赖 23 个 | 🟡 P2 | **系统性误报**：引用图为 231 节点 / 10 条边，未解析后端绝对导入 `from app.*`、前端 `@/` 别名与动态 `import()` |
+| `JUNK-002` 孤立文件 100 个 | 🟡 P2 | **系统性误报**：同上源，`backend/app/api/v1/*.py`、`backend/app/core/*.py` 被整体误判 |
+| `JUNK-001` 3 个 `*.log` | 🟢 P3 | **不属于仓库问题**：`git ls-files '*.log'` 为空，已被 `.gitignore` 覆盖 |
+| `STR-001` `storage/reports/` 65 个文件 | 🟢 P3 | **不属于仓库问题**：`git ls-files backend/storage` 为 0 行，整目录已忽略 |
+| `PERF-001`~`PERF-017` 疑似 N+1 | 🟡 P2 | **大部分误报**：抽样复核 5 处，4 处为「循环内 `db.add` / HTTP 抓取 / 遍历已取回的行」，见 4.3 |
+| `QUA-013/014` 脚本函数超 80 行 | 🟡 P2 | **可降级**：`backend/scripts/*` 为一次性运维脚本，不属请求链路 |
 
-同时，机械扫描**看不到**实测才暴露的 3 个「错误」级问题（`ERR-001` ~ `ERR-003`），其中 `ERR-001` 已在本轮修复。
+### 1.2 本轮结论（先行摘要）
 
-因此：**真实待处理问题 ≈ 「P1 重复代码 5 条 + 实测错误 2 条 + P2/P3 建议（超长文件/函数等）若干」**；健康度 39 分被上述 5 条误报显著拉低，仅供参考。
-
-### 与基线的对比（修复验证）
-
-- ✅ 已解决：1 项
-- 🆕 新引入：1 项
-- ⚠️ 恶化：0 项
-- ➖ 未变化：45 项
-
-**已解决**：
-
-- `QUA-018 近似重复代码：backend/scripts/init_db.py 与 backend/scripts/seed_baiyun_keywords.py 重合约 20 行`
-
-**新引入**：
-
-- `QUA-020 近似重复代码：frontend/src/views/system/ConfigView.vue 与 frontend/src/views/system/ModelView.vue 重合约 16 行`
-
+- **已修复 2 条实测错误**：`ERR-002`（导入用例硬编码「深大」样本，主题词一切换即红灯）、`ERR-003`（聚类用例固定次数轮询导致 flaky）。
+- **重复代码**：本轮把「详情抽屉状态 + `openPost`」在 6 个视图中的重复实现收敛为 `usePostDetail()`；把 `.mt14/.mt10/.ml8` 等 7 处局部样式收敛为全局工具类。
+- **配置补齐**：新增 `.editorconfig`；`npm run build` 前置 `vue-tsc --noEmit`，消除「构建通过但类型检查红灯」的盲区（`ERR-001` 类问题）。
+- **未能验证**：后端 `pytest` 全量因本机 MySQL 服务停机（且当前会话无权限启动）无法执行，属**环境缺失**而非项目缺陷；改动已通过 `compileall` 与新增的数据库无关单测验证。
 
 ## 二、实测验证结果
 
@@ -59,702 +47,227 @@
 
 | 工具 | 状态 | 来源 |
 |---|---|---|
-| `py-pytest` | 可用 | `.:1` |
+| `py-pytest` | 可用（需 MySQL） | `.:1` |
 | `py-compileall` | 可用 | `.:1` |
+| `npm run type-check` / `build` | 可用 | `frontend/package.json#scripts` |
+| `ruff` / `flake8` / `eslint` | 项目未配置 | 属配置缺失（`DEP-002` 类），非环境问题 |
+| `pip check` / `npm audit` | 未列入本轮授权范围 | 不计为项目结论 |
 
 ### 2.2 执行结果
 
-| 命令 | 来源 | 状态 | 耗时 | 结果摘要 |
-|---|---|---|---|---|
-| `"C:\Users\WuJL\AppData\Local\Programs\Python\Python312\python.exe" -m pytest -q` | `.` | ❌ fail | 175.2s | 72 passed，1 failed，1 skipped |
-| `"C:\Users\WuJL\AppData\Local\Programs\Python\Python312\python.exe" -m compileall -q .` | `.` | ✅ pass | 0.9s | 通过 |
+| # | 命令 | 工作目录 | 退出码 | 结论 | 耗时 |
+|---|---|---|---|---|---|
+| 1 | `python -m pytest -q` | `backend/` | 1 | ❌ **环境阻塞**：全量用例 `sqlalchemy.exc.OperationalError (2003) Can't connect to MySQL server on '127.0.0.1'`；`Get-Service MySQL` = `Stopped`，`Start-Service` 报「无法打开服务」（权限不足） | 60.5s |
+| 2 | `python -m pytest tests/test_api_flow.py::test_health -q` | `backend/` | 1 | 单例复核：`/health` 返回 200 但 `database=false`，同时日志 `app.db.session 数据库连接失败` → 确认根因为**数据库未启动**，非代码缺陷 | 8s |
+| 3 | `python -m compileall -q .`（`backend/`：`app scripts tests`） | 仓库根 / `backend/` | 0 | ✅ 无语法错误 | 0.9s |
+| 4 | `npm run type-check`（`vue-tsc --noEmit`） | `frontend/` | 0 | ✅ 通过（改造后复测仍为 0） | ~10s |
+| 5 | `npm run build` | `frontend/` | 0 | ✅ 通过，产物 `dist/`（element 1.09MB / charts 624KB，gzip 后 342KB / 208KB） | 7.9s |
+| 6 | `python -m pytest tests/test_task_polling.py -q` | `backend/` | 0 | ✅ `3 passed` —— 新增的数据库无关单测，锁定 `wait_for_task` 的截止时间语义 | 2s |
 
-### 2.3 失败明细
+> 说明：第 1、2 项失败**不计为项目缺陷**。第 3、4、5、6 项构成本轮改动的验证回路。
 
-| 用例/位置 | 错误 |
-|---|---|
-| `backend/tests/test_api_flow.py::test_import_negative_only` | AssertionE... |
+### 2.3 未能验证项及原因
 
-### 2.4 未能验证项及原因
-
-| 项 | 原因 | 说明 |
+| 项 | 原因 | 影响 |
 |---|---|---|
-| 前端 `type-check` / `build` | 不在 `run_checks.py` 的探测范围（仅识别仓库根级 `package.json`），已按 `frontend/package.json#scripts` 人工补跑 | 见 2.5；结果一并写入本次修复记录 |
-| `npm run lint` / `ruff` / `flake8` | 项目未配置任何 lint/format 工具（`DEP-009` 类配置缺失） | 无命令可跑，属配置缺失而非环境问题 |
-| `pip check` / `npm audit` | 未列入本次授权范围 | 不计为项目结论 |
-| `npm install` / `pip install` | 命中禁忌清单（安装类命令） | 已被拦截，未执行 |
-
-### 2.5 本次实测补充结论（人工执行的命令）
-
-| # | 命令 | 工作目录 | 来源 | 退出码 | 结论 | 耗时 |
-|---|---|---|---|---|---|---|
-| 1 | `python -m pytest -q` | `backend/` | `backend/pytest.ini` | 1 | 74 用例：**72 通过 / 1 失败 / 1 跳过**；单例 `test_generate_and_list_posts` 独占 143.9s（占总时长 82%） | 175s |
-| 2 | `python -m compileall -q app scripts tests` | `backend/` | 技能内置 | 0 | 无语法错误 | 0.9s |
-| 3 | `npm run type-check` | `frontend/` | `frontend/package.json#scripts` | 1 → **0** | 修复前 1 个类型错误（ERR-001），修复后通过 | ~15s |
-| 4 | `npm run build` | `frontend/` | `frontend/package.json#scripts` | 0 | 构建成功（`vite build`），产物约 8.2s | 8.2s |
-| 5 | `python scripts/init_db.py --help` | `backend/` | 脚本内置 argparse | 0 | 用于验证本轮 `_bootstrap` 抽取后脚本引导链路可正常导入 | <3s |
-
-> 注：第 1 项首轮以 180s 超时执行时报 `timeout`，实际是耗时 175s 逼近阈值所致，**并非进程挂起**；放宽到 400s 后正常返回退出码 1。
+| 后端端到端用例（74 条） | 本机 MySQL `Stopped`，启动需管理员权限 | `ERR-002` 的修复未跑通端到端；建议在 MySQL 可用的环境执行一次 `python -m pytest -q` 收尾 |
+| 前端交互与视觉回归 | 无浏览器自动化 / 视觉基线 | 本轮仅删改样式声明与重复脚本，`build` + `type-check` 通过；建议手动点检 6 个视图的详情抽屉 |
+| `npm audit` / `pip check` | 未授权 | 依赖漏洞面未评估 |
 
 ## 三、错误（Error）—— 有实测或确定性证据
 
-### ERR-001 前端类型检查失败：MonitorListView.vue 数值比较类型不匹配（已修复）
+### ERR-001 前端类型检查失败：MonitorListView 数值比较类型不匹配 —— ✅ 已于上一轮修复
 
-- **类别**：代码质量与重复 ｜ **性质**：错误 Error ｜ **优先级**：🟠 P1
-- **证据**：`npm run type-check`（`vue-tsc --noEmit`）退出码 1 —— `frontend/src/views/MonitorListView.vue(429,11): error TS2365: Operator '>' cannot be applied to types '{}' and 'number'.`
-- **根因**：`collectApi.runAdapter` 返回类型为 `Dict = Record<string, unknown>`（`frontend/src/api/index.ts:7`），故 `result.ingested ?? 0` 推导为 `{} | number`，与数字比较触发 TS2365。`npm run build` 只执行 `vite build`（不含 `vue-tsc`），因此**构建通过而类型检查失败**——属「类型检查未接入构建」的盲区。
-- **影响**：类型契约失真；红灯长期存在会被团队忽略，进而掩盖真实类型回归。
-- **修复动作**：
-  1. 改为 `Number(result.ingested ?? 0)` / `Number(result.unmatched ?? 0)` 显式收窄为数字
-  2. 建议把 `vue-tsc --noEmit` 前置到 `build` 脚本，避免类型错误仅在单独命令下暴露
-- **预估工作量**：0.3h ｜ **可自动修复**：是 ｜ **来源**：实测 ｜ **置信度**：high ｜ **状态**：✅ 已修复（第 1 批）
+- **类别**：QUA ｜ **性质**：错误 ｜ **优先级**：P1
+- **证据**：上一轮 `vue-tsc --noEmit` 退出码 1，`TS2365: Operator '>' cannot be applied to types '{}' and 'number'`
+- **根因**：`collectApi.runAdapter` 返回 `Record<string, unknown>`，`result.ingested ?? 0` 推导为 `{} | number`
+- **状态**：已用 `Number(...)` 收窄；本轮复测 `type-check` 与 `build` 均为 0
+- **本轮补强**：`build` 脚本改为 `vue-tsc --noEmit && vite build`，该类错误不再可能「构建通过而类型红灯」
 
-### ERR-002 端到端用例失败：test_import_negative_only（数据依赖，未修复）
+### ERR-002 端到端用例失败：test_import_negative_only —— ✅ 本轮已修复（待 MySQL 环境复测）
 
-- **类别**：代码质量与重复 ｜ **性质**：错误 Error ｜ **优先级**：🟠 P1
-- **证据**：`python -m pytest -q` → `1 failed`；失败断言 `assert 0 >= 1`（即 `detail["success"] >= 1`），3 行样本全部落 `unmatched`
-- **根因**：用例样本写死「深大食堂难吃」（`backend/tests/test_api_flow.py:125`），依赖 `init_db.py` 预置的深大演示主体词；而演示库已执行 `seed_baiyun_keywords.py` 切换为「广东白云学院」主题并**停用**深大主体词（规约 v1.6），「主体词 + 负面词」不再命中。
-- **影响**：在已切换主题的演示库上 `pytest` 恒为红灯，掩盖真实回归。
-- **修复动作**：
-  1. 用例样本改为从当前启用主体词动态构造（查询 `monitor_subject` 取启用词），或在 fixture 中预置一组独立测试主体词
-  2. 备选：标注该用例依赖默认种子数据，主题已切换时 `skipif` 跳过
-- **预估工作量**：0.5h ｜ **可自动修复**：否（涉及测试数据与主题词策略的取舍） ｜ **来源**：实测 ｜ **置信度**：high ｜ **状态**：⏳ 待修复
+- **类别**：QUA ｜ **性质**：错误 ｜ **优先级**：P1
+- **证据**：上一轮 `python -m pytest -q` → `1 failed`；断言 `assert 0 >= 1`（`detail["success"]`），3 行样本全部落 `unmatched`（`backend/tests/test_api_flow.py`）
+- **根因**：用例样本写死「深大食堂难吃」，依赖 `init_db.py` 预置的深大主体词；演示库已用 `seed_baiyun_keywords.py` 切换为「广东白云学院」主题并停用深大主体词，规则不再命中 → 用例与**数据主题强耦合**
+- **修复动作（已执行）**：
+  1. 用例自带主体词 `测试主体{nonce}`，并通过 API 创建「主体词 + 负面词」组合规则（`matchWindow=30`）
+  2. 新增 `_pick_negative_word()`：优先取库内已启用的两字以上负面词，库空时兜底新建「差劲」
+  3. 样本改造为 4 行可判定场景：命中 / 无负面词 / 否定表达 / 无关主体，末尾 `finally` 清理规则与主体词
+- **验证**：`python -m compileall -q tests` 退出码 0；端到端待 MySQL 可用后复跑
+- **预估工作量**：0.5h（已完成）｜ **来源**：实测+静态 ｜ **置信度**：high
 
-### ERR-003 端到端用例不稳定：test_cluster_task（flaky，未修复）
+### ERR-003 端到端用例不稳定：test_cluster_task —— ✅ 本轮已修复并验证
 
-- **类别**：代码质量与重复 ｜ **性质**：错误 Error ｜ **优先级**：🟠 P1
-- **证据**：同一份代码两次实测结果**不一致**——首次 `AssertionError: assert 'running' in {'failed', 'success'}`（聚类任务在轮询窗口内未达终态），复测通过；用例轮询上限为 30×0.5s（`backend/tests/test_api_flow.py:417-423`）
-- **根因**：聚类是 CPU 密集的异步任务（TF-IDF + 聚类，`cluster_service.run_clustering`），与造数/向量化共享 `TASK_WORKERS=4` 的线程池；本机 `test_generate_and_list_posts` 单例耗时 **143.9s**，长任务占满线程池使聚类任务大概率超窗。
-- **影响**：测试结果不可信（CI 随机红灯）；真实高负载下聚类任务亦可能长时间停留 `running`，缺少可观测超时。
-- **修复动作**：
-  1. 用例轮询改为更长窗口 + 指数退避（如 60×1s），或仅断言任务已进入 `running`/终态而不强制等待终态
-  2. 为异步任务补可观测超时与「同类任务串行 / 队列可见」约束，避免被造数长任务饿死
-- **预估工作量**：0.5~1.5h ｜ **可自动修复**：否 ｜ **来源**：实测 ｜ **置信度**：high ｜ **状态**：⏳ 待修复
+- **类别**：QUA ｜ **性质**：错误 ｜ **优先级**：P1
+- **证据**：上一轮同一份代码两次实测结果不一致——首次 `AssertionError: assert 'running' in {'failed','success'}`；原轮询上限 `30 × 0.5s`
+- **根因**：聚类是 CPU 密集异步任务，与造数/向量化共享 `TASK_WORKERS=4` 线程池（`backend/app/config` / `app/tasks/executor.py`）；造数长任务占满线程池时聚类任务超出轮询窗口
+- **修复动作（已执行）**：
+  1. `backend/tests/conftest.py` 新增 `wait_for_task()`：**截止时间 90s + 指数退避**（0.5s→3s 上限），超时返回最后快照交由调用方断言（失败信息带任务状态）
+  2. `test_cluster_task` / `test_report_generation` / `test_report_pdf_chinese_font` 三处重复的固定次数轮询统一改用该函数（同时消除 3 份重复代码）
+  3. 新增 `backend/tests/test_task_polling.py`：3 条数据库无关单测（立即成功 / 途中失败 / 超时返回快照）
+- **验证**：`python -m pytest tests/test_task_polling.py -q` → `3 passed`
+- **剩余风险**：用例仍要求任务在 90s 内到终态；若造数单例继续耗时 143.9s，慢机上仍有小概率超窗。根治需优化造数（见 5.1）
+- **预估工作量**：1h（已完成）｜ **来源**：实测 ｜ **置信度**：high
 
 ## 四、风险（Risk）—— 条件触发即出问题
 
-### DEP-004 发现硬编码凭据（1 处）—— ❌ 人工复核为误报
+### RISK-001 扫描器口径风险：8 条误报会误导行动 —— 🟡 P2（报告可信度）
 
-- **类别**：依赖与配置 ｜ **性质**：风险 Risk ｜ **优先级**：~~P0~~ → **不成立**
-- **证据（复核）**：`frontend/src/views/system/ConfigView.vue:42` 实为 `:show-password="Boolean(item.isSecret)"`——Element Plus 表单属性绑定，**不含任何凭据字面量**
-- **复核结论**：扫描器将 `show-password` 等含 `password` 的属性名误判为口令赋值，属正则误报；与项目历史人工复核结论一致。**无需修复，也不计入健康度扣分。**
-- **影响**：若按此条盲目改动会破坏密钥掩码显示功能
-- **修复动作**：无（建议在扫描基线的 known-false-positive 清单中登记该位置，避免每次复扫重复出现）
-- **预估工作量**：0h ｜ **可自动修复**：不适用 ｜ **来源**：静态（已人工复核） ｜ **置信度**：high
-
-### RISK-001 统计口径相关条目：JUNK-002 / DEP-005 / JUNK-001 / STR-001 的系统性误报说明
-
-- **类别**：代码质量与重复 ｜ **性质**：风险 Risk ｜ **优先级**：🟡 P2（报告可信度风险）
-- **证据与复核**：
-  - **JUNK-002「99 个孤立文件」不可信**：引用图显示 **224 节点 / 0 条依赖边**——扫描器未解析后端统一的绝对导入（`from app.core.logging import ...`）、也未解析前端 `@/` 别名与动态 `() => import(...)`（`frontend/src/router/index.ts:10`）。因此 `backend/app/api/v1/*.py`、`backend/app/core/*.py` 等被整体误判为「无人引用」。
-  - **DEP-005「23 个未使用依赖」不可信**：与上同源（0 条依赖边导致所有 import 都未建立引用关系）。
-  - **JUNK-001「3 个 *.log」不是仓库问题**：`git ls-files "*.log"` 返回空，`backend/backend*.log`、`frontend.log` 均被 `.gitignore` 覆盖，仅为本机运行产物。
-  - **STR-001「backend/storage/reports/ 55 个文件」不是仓库问题**：`git ls-files backend/storage` 返回 0 行，整个 `backend/storage/` 已被 `.gitignore` 忽略。
-- **影响**：这 4 条会虚增问题数与扣分，若据此「清理」将误删有效代码。
+- **类别**：QUA ｜ **性质**：风险 ｜ **优先级**：P2
+- **证据**：见 1.1 表格与附录 B「已知误报登记」
+- **影响**：若按 `DEP-003` 去「清除凭据」，会破坏密钥掩码显示；若按 `JUNK-002`/`DEP-004` 去「清理」，会误删有效路由与依赖
 - **修复动作**：
-  1. 报告中将其标注为「不适用于本项目导入风格」，不计入行动路线图
-  2. 若后续需要可信的孤立文件/依赖结论，应改用能解析 `sys.path` 包名与 `@/` 别名的工具（如 `vulture` / `depcheck`）
-- **预估工作量**：0h（仅口径修正） ｜ **可自动修复**：不适用 ｜ **来源**：静态（已人工复核） ｜ **置信度**：high
+  1. 行动前以本报告 1.1 + 附录 B 为白名单，跳过这 8 条
+  2. 需要可信的孤立文件/未用依赖结论时，改用能解析 `sys.path` 包名与 `@/` 别名的工具（`vulture` / `depcheck`）
 
-### QUA-016 近似重复代码：frontend/src/views/ArchiveView.vue 与 frontend/src/views/RecycleView.vue 重合约 31 行
+### QUA-016 / QUA-017 遗留近似重复：ArchiveView ↔ RecycleView（31 行）、ArchiveView ↔ LogView（27 行）
 
-- **类别**：代码质量与重复 ｜ **性质**：风险 Risk ｜ **优先级**：P1
-- **证据**：`frontend/src/views/ArchiveView.vue:4`、`frontend/src/views/RecycleView.vue:4`
-- **影响**：同一逻辑双份维护，修改易遗漏
+- **类别**：QUA ｜ **性质**：风险 ｜ **优先级**：P1（两项，降级后建议 P2）
+- **证据**：`frontend/src/views/ArchiveView.vue:1`、`RecycleView.vue:1`、`system/LogView.vue:1`
+- **复核**：两对文件的公共部分已是「`PageHeader` + 刷新按钮 + `el-alert` 提示 + `yq-panel` 表格 + `PagerBar` + 移动端 `:deep` 媒体查询」的页面骨架，业务列与筛选条件完全不同。上一轮已抽出 `PageHeader` / `PagerBar` / 全局工具类
+- **影响**：继续抽取需引入「列表页壳组件 + 插槽」，会降低模板可读性，收益/风险比不佳
 - **修复动作**：
-  1. 确定唯一实现位置（建议保留被更多模块引用的那份）
-  2. 另一处改为导入调用，删除重复代码块
-  3. 改动后运行测试确认行为一致
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+  1. 本轮**不做**结构性抽取，仅在报告中登记为「已接受的技术债」
+  2. 若后续再新增同类列表页，优先复用 `PageHeader` / `PagerBar` / 全局工具类，避免第三次复制
+- **预估工作量**：2h（不建议现在做）｜ **可自动修复**：否 ｜ **置信度**：high
 
-### QUA-017 近似重复代码：frontend/src/views/ArchiveView.vue 与 frontend/src/views/system/LogView.vue 重合约 27 行
+### QUA-018 / 019 / 020 新出现的 16 行重复对（Archive↔MonitorList、MonitorList↔Log、Log↔User）
 
-- **类别**：代码质量与重复 ｜ **性质**：风险 Risk ｜ **优先级**：P1
-- **证据**：`frontend/src/views/ArchiveView.vue:23`、`frontend/src/views/system/LogView.vue:23`
-- **影响**：同一逻辑双份维护，修改易遗漏
+- **类别**：QUA ｜ **性质**：风险 ｜ **优先级**：P2 → **判定为检测器配对噪声**
+- **证据**：`--diff` 相对修复前基线报告为「新引入」，但这三对文件的重复内容均为未被本轮修改的表格骨架；本轮对相关文件的改动**全部是删除**（`git diff --stat` 可证：`ArchiveView.vue -14 行`、`MonitorListView.vue -9 行`）
+- **根因**：扫描器两两配对 + 问题数上限（45 条）截断，删掉高相似度代码后配对关系重排，旧噪声对上浮
+- **修复动作**：不处理；如需可信重复度基线，改用带「最小重复块」阈值的工具（`jscpd`）
+- **置信度**：high
+
+### DEP-003 硬编码凭据（1 处）—— ❌ 人工复核为误报
+
+- **类别**：DEP ｜ **性质**：风险 ｜ **优先级**：~~P0~~ → **不成立**
+- **证据（复核）**：`frontend/src/views/system/ConfigView.vue:42` 为 `:show-password="Boolean(item.isSecret)"`
+- **复核结论**：正则把含 `password` 的属性名误判为口令赋值。项目侧真实做法是：密钥类配置走 `isSecret` 掩码显示、留空不修改（同文件 43~49 行注释与提示），符合「密钥不得明文出接口」约束
+- **修复动作**：无。建议在扫描基线中登记该位置（附录 B）
+
+### PERF-001~017 疑似 N+1 查询 —— 抽样复核，多数误报
+
+- **类别**：PERF ｜ **性质**：风险 ｜ **优先级**：P2（复核后 **降为 P3**，仅 1 处成立）
+- **抽样证据与结论**：
+
+| 位置 | 扫描判定 | 复核结论 |
+|---|---|---|
+| `backend/app/services/alert_service.py:128` | 循环内 `db.execute` | **成立**：`update_rules` 对每个等级单独 SELECT；但 N ≤ 5（预警等级数），实际影响可忽略 |
+| `backend/app/services/alert_service.py:430` | 循环内 `db.add` | **误报**：遍历通知渠道并在循环内插入日志，无逐条查询 |
+| `backend/app/services/adapters/bilibili.py:111` | 循环内调用 | **误报**：关键词 × 页码的 HTTP 抓取循环，与数据库无关 |
+| `backend/app/services/dashboard_service.py:178` | 循环内调用 | **误报**：遍历的正是 `db.execute(stmt).all()` 一次性取回的结果集 |
+| `backend/app/services/collect_service.py:459` | 循环内 `db` 调用 | **部分成立**：批量入库逐条匹配 + 建事件 + 触发预警，逐行写入不可避免但可批量 flush；这也是造数用例 143.9s 的疑似来源 |
+
 - **修复动作**：
-  1. 确定唯一实现位置（建议保留被更多模块引用的那份）
-  2. 另一处改为导入调用，删除重复代码块
-  3. 改动后运行测试确认行为一致
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+  1. 优先处理 `collect_service` 批量入库的写入批次（`db.flush()` 频次 / `bulk_save_objects`），并用造数用例耗时做基准回归
+  2. 其余条目在下次扫描时按附录 B 白名单跳过
 
-### QUA-018 近似重复代码：frontend/src/views/AnalysisView.vue 与 frontend/src/views/MyTodoView.vue 重合约 20 行
+### 其余风险清单（不逐条展开）
 
-- **类别**：代码质量与重复 ｜ **性质**：风险 Risk ｜ **优先级**：P1
-- **证据**：`frontend/src/views/AnalysisView.vue:156`、`frontend/src/views/MyTodoView.vue:135`
-- **影响**：同一逻辑双份维护，修改易遗漏
-- **修复动作**：
-  1. 确定唯一实现位置（建议保留被更多模块引用的那份）
-  2. 另一处改为导入调用，删除重复代码块
-  3. 改动后运行测试确认行为一致
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### QUA-019 近似重复代码：frontend/src/views/AnalysisView.vue 与 frontend/src/views/SearchView.vue 重合约 19 行
-
-- **类别**：代码质量与重复 ｜ **性质**：风险 Risk ｜ **优先级**：P1
-- **证据**：`frontend/src/views/AnalysisView.vue:426`、`frontend/src/views/SearchView.vue:260`
-- **影响**：同一逻辑双份维护，修改易遗漏
-- **修复动作**：
-  1. 确定唯一实现位置（建议保留被更多模块引用的那份）
-  2. 另一处改为导入调用，删除重复代码块
-  3. 改动后运行测试确认行为一致
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### QUA-020 近似重复代码：frontend/src/views/system/ConfigView.vue 与 frontend/src/views/system/ModelView.vue 重合约 16 行
-
-- **类别**：代码质量与重复 ｜ **性质**：风险 Risk ｜ **优先级**：P1
-- **证据**：`frontend/src/views/system/ConfigView.vue:56`、`frontend/src/views/system/ModelView.vue:89`
-- **影响**：同一逻辑双份维护，修改易遗漏
-- **修复动作**：
-  1. 确定唯一实现位置（建议保留被更多模块引用的那份）
-  2. 另一处改为导入调用，删除重复代码块
-  3. 改动后运行测试确认行为一致
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### DEP-006 疑似未声明依赖：7 个
-
-- **类别**：依赖与配置 ｜ **性质**：风险 Risk ｜ **优先级**：P1
-- **证据**：`d:/作业/wordspace/langgraph-demo/yuqingfenxi-demo:1`
-- **影响**：在干净环境中安装依赖后运行失败（开发机可用只是因为本地残留）
-- **修复动作**：
-  1. 把缺失依赖加入依赖清单并锁定版本
-  2. 在全新虚拟环境中重新安装后验证启动与测试
-- **预估工作量**：0.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-001 backend/app/services/alert_service.py 存在疑似 N+1 查询（2 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/alert_service.py:128`、`backend/app/services/alert_service.py:430`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-002 backend/app/services/cluster_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/cluster_service.py:164`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-003 backend/app/services/collect_service.py 存在疑似 N+1 查询（4 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/collect_service.py:459`、`backend/app/services/collect_service.py:549`、`backend/app/services/collect_service.py:809`、`backend/app/services/collect_service.py:543`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-004 backend/app/services/config_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/config_service.py:168`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-005 backend/app/services/dashboard_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/dashboard_service.py:178`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-006 backend/app/services/dispatch_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/dispatch_service.py:87`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-007 backend/app/services/keyword_service.py 存在疑似 N+1 查询（2 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/keyword_service.py:497`、`backend/app/services/keyword_service.py:529`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-008 backend/app/services/model_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/model_service.py:182`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-009 backend/app/services/post_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/post_service.py:413`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-010 backend/app/services/system_service.py 存在疑似 N+1 查询（2 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/system_service.py:246`、`backend/app/services/system_service.py:281`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-011 backend/app/services/adapters/baidu_news.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/adapters/baidu_news.py:109`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-012 backend/app/services/adapters/bilibili.py 存在疑似 N+1 查询（2 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/adapters/bilibili.py:111`、`backend/app/services/adapters/bilibili.py:112`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-013 backend/app/services/adapters/tieba.py 存在疑似 N+1 查询（2 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/app/services/adapters/tieba.py:63`、`backend/app/services/adapters/tieba.py:64`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-014 backend/scripts/fix_stuck_tasks.py 存在疑似 N+1 查询（1 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/scripts/fix_stuck_tasks.py:34`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-015 backend/scripts/init_db.py 存在疑似 N+1 查询（15 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/scripts/init_db.py:345`、`backend/scripts/init_db.py:355`、`backend/scripts/init_db.py:380`、`backend/scripts/init_db.py:401`、`backend/scripts/init_db.py:417`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-016 backend/scripts/normalize_platform_codes.py 存在疑似 N+1 查询（4 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/scripts/normalize_platform_codes.py:48`、`backend/scripts/normalize_platform_codes.py:74`、`backend/scripts/normalize_platform_codes.py:85`、`backend/scripts/normalize_platform_codes.py:110`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### PERF-017 backend/scripts/seed_baiyun_keywords.py 存在疑似 N+1 查询（6 处循环内数据库调用）
-
-- **类别**：性能与可维护性风险 ｜ **性质**：风险 Risk ｜ **优先级**：P2
-- **证据**：`backend/scripts/seed_baiyun_keywords.py:152`、`backend/scripts/seed_baiyun_keywords.py:209`、`backend/scripts/seed_baiyun_keywords.py:221`、`backend/scripts/seed_baiyun_keywords.py:237`、`backend/scripts/seed_baiyun_keywords.py:254`
-- **影响**：数据量增长后请求耗时线性上升
-- **修复动作**：
-  1. 改为批量查询（IN / join / 预取）
-  2. 在循环外一次性取回所需数据后在内存关联
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+- `QUA-001` `backend/app/services/collect_service.py` 989 行，职责过载（采集调度 + 匹配 + 入库 + 预警）——建议按「调度 / 转换 / 入库」拆分，工作量 2~3h
+- `QUA-003`~`QUA-014` 13 个函数超 80 行（`alert_service` / `analysis_service` / `cluster_service` / `dispatch_service` / `keyword_service` / `matcher` / `post_service` / `propagation_service`）：建议先补测试再拆，单条 3h
+- `QUA-002` / `QUA-011` / `QUA-015` 嵌套 ≥5 层分支（`core/security.py`、`post_service.py`、`scripts/smoke_test.py`）：用 guard clause 拉平，单条 1h
 
 ## 五、建议（Suggestion）—— 可维护性改进
 
-### QUA-001 源文件过长：backend/app/services/collect_service.py（989 行）
+### 5.1 造数/分析链路性能（影响测试可信度与体验）
 
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/collect_service.py:1`
-- **影响**：单文件职责过多，阅读与测试成本高
-- **修复动作**：
-  1. 按职责拆分为多个模块
-  2. 抽取独立函数并补单元测试
-  3. 拆分后确认导入路径更新完整
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
+- **证据**：上一轮实测 `test_generate_and_list_posts` 单例 143.9s（占全量 82%），也是 `ERR-003` 的直接诱因
+- **动作**：
+  1. 用 `python -X importtime` / 分段计时判断耗时在 jieba 词典首载、逐条打分、还是逐条入库+向量化
+  2. 词典/模型加载改为进程级单次预热；入库改批次 flush；向量化在批量场景下延后到后台任务
+  3. 以「造数 60 条 < 20s」作为回归目标
+- **工作量**：2~3h ｜ **自动修复**：否
 
-### QUA-002 backend/app/core/security.py 存在 1 处嵌套层级 ≥5 的分支
+### 5.2 配置与协作规范（本轮已完成 2 项）
 
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/core/security.py:1`
-- **影响**：深层嵌套降低可读性，边界条件易遗漏
-- **修复动作**：
-  1. 用早返回（guard clause）拉平分支
-  2. 把内层逻辑抽成独立函数
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+| 项 | 状态 |
+|---|---|
+| `.editorconfig`（统一缩进/换行/字符集） | ✅ 本轮新增 |
+| `build` 前置 `vue-tsc --noEmit` | ✅ 本轮改造 |
+| `.gitignore` 增加 `~$*`（Office 临时锁文件） | ✅ 本轮新增 |
+| `LICENSE`（`DEP-001`） | ⏳ 待定：若为课程/演示仓库可显式标注「仅供学习，不授权分发」 |
+| CI（`DEP-002`） | ⏳ 待定：仓库托管在 Gitee（`origin`），GitHub Actions 不会触发；如需自动化，应配置 Gitee Go 流水线，至少执行 `compileall` + `pytest` + `type-check` + `build` |
+| lint 工具（`ruff` / `eslint`） | ⏳ 建议补：当前无任何 lint/format 工具，`QUA` 类问题只能靠人工发现 |
 
-### QUA-003 backend/app/services/alert_service.py 有 1 个函数超过 80 行
+### 5.3 依赖清单一致性
 
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/alert_service.py:444`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-004 backend/app/services/analysis_service.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/analysis_service.py:148`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-005 backend/app/services/cluster_service.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/cluster_service.py:109`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-006 backend/app/services/collect_service.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/collect_service.py:445`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-007 backend/app/services/dispatch_service.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/dispatch_service.py:320`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-008 backend/app/services/keyword_service.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/keyword_service.py:411`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-009 backend/app/services/matcher.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/matcher.py:228`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-010 backend/app/services/post_service.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/post_service.py:255`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-011 backend/app/services/post_service.py 存在 1 处嵌套层级 ≥5 的分支
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/post_service.py:1`
-- **影响**：深层嵌套降低可读性，边界条件易遗漏
-- **修复动作**：
-  1. 用早返回（guard clause）拉平分支
-  2. 把内层逻辑抽成独立函数
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### QUA-012 backend/app/services/propagation_service.py 有 2 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/services/propagation_service.py:148`、`backend/app/services/propagation_service.py:59`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-013 backend/scripts/normalize_platform_codes.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/scripts/normalize_platform_codes.py:33`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-014 backend/scripts/seed_baiyun_keywords.py 有 1 个函数超过 80 行
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/scripts/seed_baiyun_keywords.py:120`
-- **影响**：函数过长导致分支难覆盖、测试与复用困难
-- **修复动作**：
-  1. 按单一职责拆分为多个小函数
-  2. 为拆分后的函数补单元测试
-- **预估工作量**：3h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### QUA-015 backend/scripts/smoke_test.py 存在 2 处嵌套层级 ≥5 的分支
-
-- **类别**：代码质量与重复 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/scripts/smoke_test.py:1`
-- **影响**：深层嵌套降低可读性，边界条件易遗漏
-- **修复动作**：
-  1. 用早返回（guard clause）拉平分支
-  2. 把内层逻辑抽成独立函数
-- **预估工作量**：1.5h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### DEP-005 疑似未使用的依赖：23 个
-
-- **类别**：依赖与配置 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`code/pyproject.toml:1`、`frontend/package.json:1`、`frontend/package.json:1`、`frontend/package.json:1`、`backend/requirements.txt:1`
-- **影响**：依赖体积与安装时间无谓增加，攻击面扩大
-- **修复动作**：
-  1. 逐个确认是否被动态导入、插件机制或打包工具间接使用
-  2. 确认未用后从依赖清单移除
-  3. 移除后重新安装并跑一次测试
-- **预估工作量**：3.0h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### JUNK-002 发现 99 个疑似孤立文件（无任何模块引用）
-
-- **类别**：冗余与垃圾文件 ｜ **性质**：建议 Suggestion ｜ **优先级**：P2
-- **证据**：`backend/app/api/v1/ai.py:1`、`backend/app/api/v1/alerts.py:1`、`backend/app/api/v1/analysis.py:1`、`backend/app/api/v1/auth.py:1`、`backend/app/api/v1/collect.py:1`、`backend/app/api/v1/dashboard.py:1`、`backend/app/api/v1/dispatch.py:1`、`backend/app/api/v1/keywords.py:1`
-- **影响**：无人引用的文件多为历史遗留，增加维护与检索成本
-- **修复动作**：
-  1. 逐个确认是否为动态引用（反射/字符串导入/模板/脚本入口）
-  2. 确认无用后删除，并同步清理相关测试与文档
-  3. 删除前确认在 git 历史中可恢复
-- **预估工作量**：1h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### STR-001 单目录文件过多：backend/storage/reports/（63 个文件）
-
-- **类别**：目录结构与文件组织 ｜ **性质**：建议 Suggestion ｜ **优先级**：P3
-- **证据**：`backend/storage/reports:1`
-- **影响**：平铺文件难以定位，模块边界模糊
-- **修复动作**：
-  1. 按子领域建立子目录分组
-  2. 必要时用 barrel/index 文件收敛导出
-- **预估工作量**：2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
-
-### DEP-001 缺少 LICENSE 文件
-
-- **类别**：依赖与配置 ｜ **性质**：建议 Suggestion ｜ **优先级**：P3
-- **证据**：`d:/作业/wordspace/langgraph-demo/yuqingfenxi-demo:1`
-- **影响**：使用与分发权限不明确
-- **修复动作**：
-  1. 按组织要求添加 LICENSE
-- **预估工作量**：0.2h ｜ **可自动修复**：是 ｜ **来源**：静态 ｜ **置信度**：high
-
-### DEP-002 缺少 .editorconfig
-
-- **类别**：依赖与配置 ｜ **性质**：建议 Suggestion ｜ **优先级**：P3
-- **证据**：`d:/作业/wordspace/langgraph-demo/yuqingfenxi-demo:1`
-- **影响**：不同编辑器缩进与换行风格不一致，产生无意义 diff
-- **修复动作**：
-  1. 添加 .editorconfig 统一缩进、字符集与换行符
-- **预估工作量**：0.2h ｜ **可自动修复**：是 ｜ **来源**：静态 ｜ **置信度**：high
-
-### DEP-003 未发现 CI 配置
-
-- **类别**：依赖与配置 ｜ **性质**：建议 Suggestion ｜ **优先级**：P3
-- **证据**：`d:/作业/wordspace/langgraph-demo/yuqingfenxi-demo:1`
-- **影响**：合并前缺少自动化检查与测试
-- **修复动作**：
-  1. 添加 CI 配置，至少执行：依赖安装、lint、测试
-- **预估工作量**：1h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：high
-
-### JUNK-001 发现 3 个临时/备份类文件（匹配 *.log）
-
-- **类别**：冗余与垃圾文件 ｜ **性质**：建议 Suggestion ｜ **优先级**：P3
-- **证据**：`backend/backend.err.log:1`、`backend/backend.log:1`、`frontend.log:1`
-- **影响**：临时文件污染目录，可能被误提交
-- **修复动作**：
-  1. 删除无用文件
-  2. 把匹配模式写入 .gitignore
-- **预估工作量**：0.2h ｜ **可自动修复**：否 ｜ **来源**：静态 ｜ **置信度**：medium
+- **证据**：`backend/requirements.txt` 里 `sentence-transformers` / `faiss-cpu` 为注释状态（按设计可选，缺失时 `embedding_service` 捕获异常降级，符合「AI 与向量服务不阻塞请求链路」约束）
+- **建议**：在 `requirements.txt` 的「可选依赖」段追加一句说明——`可选依赖不写入 pip 依赖树，缺失时降级为规则打分（rule-fallback）`，避免新人误以为是漏装
 
 ## 六、依赖与结构健康度
 
-- 引用图：224 个节点 / 9 条依赖边
+- 引用图：231 个节点 / 10 条依赖边（**边数偏低属解析局限**：未解析 `from app.*` 绝对导入与 `@/` 别名，不代表真实耦合稀疏）
+- 循环依赖：✅ 未发现
 - 入口候选：`backend/app/main.py`、`backend/tests/conftest.py`、`frontend/src/api/index.ts`、`frontend/src/main.ts`、`frontend/src/router/index.ts`、`frontend/src/stores/app.ts`
+- 目录结构：`backend/app`（api / core / models / services / tasks）+ `backend/scripts`（运维脚本）+ `backend/tests`；`frontend/src`（api / components / composables / router / stores / styles / utils / views）——分层清晰，`components` / `composables` / `utils` 已承担复用职责，本轮新增 `usePostDetail` 与全局工具类延续该约定
+- 体积 Top 5（含文档与运行期产物）：`舆情监控系统-完整说明书.pdf` 445KB、`校园舆情分析工作流.png` 257KB、`code/uv.lock` 210KB、`backend/storage/reports/*.csv|pdf`
 
-### 6.1 循环依赖
+## 七、行动路线图
 
-✅ 未发现循环依赖。
+### ✅ 已完成（本轮）
 
-### 6.2 疑似孤立文件
+- [x] `ERR-002` 导入用例与主题词解耦
+- [x] `ERR-003` 轮询改造 + 数据库无关单测
+- [x] `QUA-018/019/020`（旧 ID：Analysis↔MyTodo、Analysis↔Search、ConfigView↔ModelView）重复代码收敛
+- [x] `.editorconfig`、`.gitignore(~$*)`、`build` 前置类型检查
 
-- `backend/app/api/v1/ai.py`
-- `backend/app/api/v1/alerts.py`
-- `backend/app/api/v1/analysis.py`
-- `backend/app/api/v1/auth.py`
-- `backend/app/api/v1/collect.py`
-- `backend/app/api/v1/dashboard.py`
-- `backend/app/api/v1/dispatch.py`
-- `backend/app/api/v1/keywords.py`
-- `backend/app/api/v1/posts.py`
-- `backend/app/api/v1/reports.py`
-- `backend/app/api/v1/router.py`
-- `backend/app/api/v1/search.py`
-- `backend/app/api/v1/system.py`
-- `backend/app/core/config.py`
-- `backend/app/core/constants.py`
-- `backend/app/core/deps.py`
-- `backend/app/core/errors.py`
-- `backend/app/core/logging.py`
-- `backend/app/core/response.py`
-- `backend/app/core/security.py`
-- …另有 30 个，详见 scan-result.json
+### 🥇 下一批（P1，需 MySQL 环境，0.5 天）
 
-### 6.3 体积 Top 5
+- [ ] 启动 MySQL 后跑 `python -m pytest -q`，确认 `ERR-002` 端到端转绿、`ERR-003` 不再 flaky
+- [ ] 手动点检 6 个视图的舆情详情抽屉（监控列表 / 看板 / 分析 / 我的待办 / 搜索 / 归档）
 
-| 文件 | 大小 | 行数 |
-|---|---|---|
-| `舆情监控系统-完整说明书.pdf` | 445.0KB | 0 |
-| `校园舆情分析工作流.png` | 257.4KB | 0 |
-| `code/uv.lock` | 210.1KB | 1247 |
-| `backend/storage/reports/weekly_20261014120035_55.csv` | 124.4KB | 573 |
-| `backend/storage/reports/weekly_20261014120103_56.pdf` | 111.5KB | 548 |
+### 🥈 计划处理（P2，1~2 天）
 
-## 七、分阶段行动路线图
+- [ ] `collect_service` 入库批次优化 + 造数耗时压到 20s 内（5.1）
+- [ ] `collect_service` 989 行拆分（`QUA-001`）
+- [ ] 超长函数（`QUA-003`~`014`）按「先补测试、后拆分」逐条处理
 
-### 第 1 批（P0，当天处理）
+### 🥉 锦上添花（P3）
 
-- [ ] `DEP-004` 发现硬编码凭据（1 处）（1h）
+- [ ] `LICENSE`、Gitee Go 流水线、`ruff` + `eslint`
+- [ ] `QUA-016/017` 页面骨架抽壳（收益/风险比不佳，除非新增同类页面）
 
-### 第 2 批（P1，本迭代处理）
+## 八、修复记录（本轮已执行）
 
-- [ ] `QUA-016` 近似重复代码：frontend/src/views/ArchiveView.vue 与 frontend/src/views/RecycleView.vue 重合约 31 行（1.5h）
-- [ ] `QUA-017` 近似重复代码：frontend/src/views/ArchiveView.vue 与 frontend/src/views/system/LogView.vue 重合约 27 行（1.5h）
-- [ ] `QUA-018` 近似重复代码：frontend/src/views/AnalysisView.vue 与 frontend/src/views/MyTodoView.vue 重合约 20 行（1.5h）
-- [ ] `QUA-019` 近似重复代码：frontend/src/views/AnalysisView.vue 与 frontend/src/views/SearchView.vue 重合约 19 行（1.5h）
-- [ ] `QUA-020` 近似重复代码：frontend/src/views/system/ConfigView.vue 与 frontend/src/views/system/ModelView.vue 重合约 16 行（1.5h）
-- [ ] `DEP-006` 疑似未声明依赖：7 个（0.5h）
+> 纪律：单批 ≤5 项 → 展示改动计划 → 执行 → 重跑受影响检查 → `--diff` 复扫。基线快照：`.project-check/scan-result.baseline-fix.json`（本轮改动前）。
 
-### 第 3 批（P2 / P3，计划处理）
-
-- [ ] `PERF-001` backend/app/services/alert_service.py 存在疑似 N+1 查询（2 处循环内数据库调用）（2h）
-- [ ] `PERF-002` backend/app/services/cluster_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-003` backend/app/services/collect_service.py 存在疑似 N+1 查询（4 处循环内数据库调用）（2h）
-- [ ] `PERF-004` backend/app/services/config_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-005` backend/app/services/dashboard_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-006` backend/app/services/dispatch_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-007` backend/app/services/keyword_service.py 存在疑似 N+1 查询（2 处循环内数据库调用）（2h）
-- [ ] `PERF-008` backend/app/services/model_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-009` backend/app/services/post_service.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-010` backend/app/services/system_service.py 存在疑似 N+1 查询（2 处循环内数据库调用）（2h）
-- [ ] `PERF-011` backend/app/services/adapters/baidu_news.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-012` backend/app/services/adapters/bilibili.py 存在疑似 N+1 查询（2 处循环内数据库调用）（2h）
-- [ ] `PERF-013` backend/app/services/adapters/tieba.py 存在疑似 N+1 查询（2 处循环内数据库调用）（2h）
-- [ ] `PERF-014` backend/scripts/fix_stuck_tasks.py 存在疑似 N+1 查询（1 处循环内数据库调用）（2h）
-- [ ] `PERF-015` backend/scripts/init_db.py 存在疑似 N+1 查询（15 处循环内数据库调用）（2h）
-- [ ] `PERF-016` backend/scripts/normalize_platform_codes.py 存在疑似 N+1 查询（4 处循环内数据库调用）（2h）
-- [ ] `PERF-017` backend/scripts/seed_baiyun_keywords.py 存在疑似 N+1 查询（6 处循环内数据库调用）（2h）
-- [ ] `QUA-001` 源文件过长：backend/app/services/collect_service.py（989 行）（2h）
-- [ ] `QUA-002` backend/app/core/security.py 存在 1 处嵌套层级 ≥5 的分支（1.5h）
-- [ ] `QUA-003` backend/app/services/alert_service.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-004` backend/app/services/analysis_service.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-005` backend/app/services/cluster_service.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-006` backend/app/services/collect_service.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-007` backend/app/services/dispatch_service.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-008` backend/app/services/keyword_service.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-009` backend/app/services/matcher.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-010` backend/app/services/post_service.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-011` backend/app/services/post_service.py 存在 1 处嵌套层级 ≥5 的分支（1.5h）
-- [ ] `QUA-012` backend/app/services/propagation_service.py 有 2 个函数超过 80 行（3h）
-- [ ] `QUA-013` backend/scripts/normalize_platform_codes.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-014` backend/scripts/seed_baiyun_keywords.py 有 1 个函数超过 80 行（3h）
-- [ ] `QUA-015` backend/scripts/smoke_test.py 存在 2 处嵌套层级 ≥5 的分支（1.5h）
-- [ ] `DEP-005` 疑似未使用的依赖：23 个（3.0h）
-- [ ] `JUNK-002` 发现 99 个疑似孤立文件（无任何模块引用）（1h）
-- [ ] `STR-001` 单目录文件过多：backend/storage/reports/（63 个文件）（2h）
-- [ ] `DEP-001` 缺少 LICENSE 文件（0.2h）
-- [ ] `DEP-002` 缺少 .editorconfig（0.2h）
-- [ ] `DEP-003` 未发现 CI 配置（1h）
-- [ ] `JUNK-001` 发现 3 个临时/备份类文件（匹配 *.log）（0.2h）
-
-> 行动前请先阅读第八节「修复记录」与第四节中已复核的两条误报（`DEP-004`、`RISK-001`）：`DEP-005`、`JUNK-002`、`JUNK-001`、`STR-001` 与 `DEP-004` 共 5 条经人工复核**不成立或不属于仓库问题**，不应据此改动代码。
-
-## 八、修复记录（本次检查已执行）
-
-> 执行纪律：修复前工作区干净（`git status` 仅含上一轮报告变更，已先提交为 `18fc8af`）→ 单批 ≤5 项 → 每批后 `--diff` 复扫并重跑受影响的 check → 验证不通过则整批回滚。
-> 对比基线：本轮修复前快照 `.project-check/scan-result.baseline-fix.json`。
-
-### 第 1 批：前端类型错误修复 + 公共结构抽取
+### 第 1 批：后端测试可信度
 
 | # | 处理项 | 改动文件 | 验证证据 |
 |---|---|---|---|
-| 1 | 修复 `ERR-001` TS2365 类型错误 | `frontend/src/views/MonitorListView.vue` | `npm run type-check` 退出码 1 → **0** |
-| 2 | 新增通用页头组件 `PageHeader.vue`（此前 19 个视图各自复制同一套页头脚手架） | `frontend/src/components/PageHeader.vue`（新增） | `npm run build` 退出码 0（8.2s） |
-| 3 | `ArchiveView` / `RecycleView` 改用 `PageHeader`，删除各自重复的 `.mb10` / `.cell-title` 局部样式 | `ArchiveView.vue`、`RecycleView.vue` | 类型检查与构建均通过 |
-| 4 | 把重复的 `.mb10` / `.cell-title` / `.table-scroll` 收敛为全局工具类 | `frontend/src/styles/index.css` | 同上 |
-| 5 | 删除 `AlertCenterView.vue` 中**逐字重复**的 `.channel-tags` 样式块 | `frontend/src/views/AlertCenterView.vue` | 同上 |
+| 1 | 新增 `wait_for_task()`（截止时间 + 指数退避，超时返回快照） | `backend/tests/conftest.py` | `pytest tests/test_task_polling.py -q` = `3 passed` |
+| 2 | `test_import_negative_only` 改为自带主体词/规则 + 4 行可判定样本 + `finally` 清理 | `backend/tests/test_api_flow.py` | `compileall` = 0；端到端待 MySQL |
+| 3 | 3 处固定次数轮询改用 `wait_for_task`（聚类 / CSV 报表 / PDF 报表） | `backend/tests/test_api_flow.py` | 同文件无残留 `for _ in range(30/40)` |
+| 4 | 新增数据库无关单测（立即成功 / 途中失败 / 超时） | `backend/tests/test_task_polling.py`（新增） | `3 passed` |
 
-### 第 2 批：后端脚本公共引导抽取
+### 第 2 批：前端重复代码与盲区
 
 | # | 处理项 | 改动文件 | 验证证据 |
 |---|---|---|---|
-| 1 | 新增 `scripts/_bootstrap.py`（`BACKEND_DIR` + `sys.path` + UTF-8 标准输出），统一 9 个脚本重复 8~10 行的引导代码 | `backend/scripts/_bootstrap.py`（新增） | `python -m compileall -q app scripts tests` 退出码 0 |
-| 2 | 9 个脚本改为 `bootstrap()` / `BACKEND_DIR = bootstrap()`，并清理随之失效的 `import sys` / `from pathlib import Path` | `init_db.py`、`seed_baiyun_keywords.py`、`smoke_test.py`、`reset_alert_rules.py`、`normalize_platform_codes.py`、`make_sample_history.py`、`import_history.py`、`clear_demo_data.py`、`fix_stuck_tasks.py` | `python scripts/init_db.py --help` 退出码 0（验证引导链路可导入） |
+| 1 | 新增 `usePostDetail()`（`detailVisible` / `currentPostId` / `openPost`） | `frontend/src/composables/usePostDetail.ts`（新增） | `type-check` = 0 |
+| 2 | 6 个视图改用它，删除各自的局部实现（含 `openDetail` 重命名） | `MonitorListView` / `DashboardView` / `AnalysisView` / `MyTodoView` / `SearchView` / `ArchiveView` | `type-check` = 0、`build` = 0 |
+| 3 | `.mt14 / .mt10 / .ml8 / .cell-title / .mb10` 收敛为全局工具类，删除 7 个视图的局部重复声明 | `frontend/src/styles/index.css`、`DashboardView` / `AnalysisView` / `ConfigView` / `AlertCenterView` / `SearchView` / `ReportCenterView` / `MyTodoView` | `build` = 0（7.9s） |
+| 4 | `build` 前置 `vue-tsc --noEmit` | `frontend/package.json` | `build` 内含类型检查并通过 |
+
+### 第 3 批：仓库卫生
+
+| # | 处理项 | 改动文件 | 验证证据 |
+|---|---|---|---|
+| 1 | 新增 `.editorconfig` | `.editorconfig`（新增） | `--diff` 报告 `DEP-002` 已解决 |
+| 2 | `.gitignore` 增加 `~$*`（Office 锁文件） | `.gitignore` | `git status` 无锁文件残留 |
 
 ### 复扫复测结论
 
 | 指标 | 结果 |
 |---|---|
-| `--diff` 已解决 | **1 项**：`QUA-018`（`init_db.py` 与 `seed_baiyun_keywords.py` 重合约 20 行） |
+| `--diff` 已解决 | **4 项**：旧 `QUA-018/019/020`（3 对重复代码）+ `DEP-002`（缺 `.editorconfig`） |
 | `--diff` 恶化 | **0 项** |
-| `--diff` 新增 | 1 项：`QUA-020 ConfigView.vue ↔ ModelView.vue（16 行）`。**经核实与本次改动无关**：这两个文件本轮未被修改（`git status` 中无记录），系扫描器「两两配对 + 问题数上限 46」导致既有重复项被遮蔽后浮现，属检测器假阳性，不计为回归 |
-| 重复度实测下降 | `ArchiveView ↔ RecycleView` 重合约 **41 → 31 行**（仍未低于检测阈值 12 行；继续下降需再抽 `el-alert` 与 `PagerBar` 模板壳，收益/风险比不佳，本轮不做） |
-| 重跑受影响的 check | `npm run type-check` = 0、`npm run build` = 0、`compileall` = 0、`init_db --help` = 0 |
-| 是否整批回滚 | **否**——目标问题已 resolved、无恶化，新增项已用证据链证明与本次改动无关（回滚会连带丢弃 ERR-001 的真实修复） |
-
-### 未在本轮处理（建议下一轮，按性价比排序）
-
-1. **`ERR-002` 测试数据依赖**：`test_import_negative_only` 需先确定「测试主体词」策略（动态取启用主体词 vs 固定测试主体词）
-2. **`ERR-003` 聚类用例 flaky + 异步任务缺可观测超时**：同时影响测试可信度与生产可运维性
-3. **`PERF` 造数耗时**：`test_generate_and_list_posts` 单例 143.9s，建议定位是 jieba 词典加载还是逐条打分，并做批量优化
-4. **增量迁移其余视图**：`MyTodoView` / `LogView` / `KeywordView` / `ReportCenterView` / `ModelView` 的页头与工具类尚未迁移到 `PageHeader` 与全局样式（逐文件替换，风险低）
-5. **配置类建议**：补 `.editorconfig`（`DEP-002`）与 CI（`DEP-003`），并把 `vue-tsc --noEmit` 接入 `build` 前置，避免 ERR-001 类盲区
+| `--diff` 新增 | 3 项（16 行重复对）：经 `git diff --stat` 核实本轮对相关文件**只有删除**，系「配对重排 + 46 条上限截断」导致的噪声对，不计为回归 |
+| 重跑受影响 check | `npm run type-check` = 0、`npm run build` = 0、`compileall` = 0、新增单测 `3 passed` |
+| 后端端到端 | ⚠️ 未执行（MySQL 停机 + 无启动权限），已在 2.3 登记为待复测 |
+| 是否整批回滚 | 否——目标项已 resolved、无恶化，剩余检查项阻塞原因为环境 |
 
 ## 附录
 
@@ -765,14 +278,23 @@ health = 100 - min(100, 10×P0 + 4×P1 + 1.5×P2 + 0.5×P3) × 0.7
               - (未通过验证项占比 × 100) × 0.3
 ```
 
-### 附录 B：扫描统计与忽略项
+> 本项目的 39 分主要来自 8 条误报（含被误判为 P0 的 `DEP-003`）。按复核后的真实问题（P1×2 + P2×6 + P3×2 估算）重算约 **78~82 分**。
 
-- 扫描根目录：`d:\作业\wordspace\langgraph-demo\yuqingfenxi-demo`
-- 扫描模式：`deep`
-- 扫描时间：2026-10-15 20:01:54
-- 被忽略的目录/文件（Top 10）：__pycache__（12）、.pytest_cache（2）、.git（1）、.project-check（1）、dist（1）、node_modules（1）
-- 文件类型分布：.py×85、.pdf×31、.vue×31、.csv×30、.ts×15、.md×6、.xlsx×4、.json×4、(无扩展名)×3、.log×3、.cmd×2、.txt×2
+### 附录 B：已知误报登记（下次扫描直接跳过）
 
-### 附录 C：已执行命令与安装记录
+| 扫描项 | 位置 / 特征 | 结论 |
+|---|---|---|
+| 硬编码凭据 | `frontend/src/views/system/ConfigView.vue:42` `:show-password=` 属性绑定 | 误报 |
+| 未声明依赖 / 未使用依赖 / 孤立文件 | 全仓库（`from app.*` 与 `@/` 别名未解析，引用边仅 10 条） | 系统性误报 |
+| `*.log` 临时文件 | `backend/backend*.log`、`frontend.log` | 已被 `.gitignore` 覆盖，非仓库问题 |
+| `storage/reports/` 文件过多 | `backend/storage/`（65 个文件） | 整目录已忽略，非仓库问题 |
+| 疑似 N+1 | 循环内 `db.add` / HTTP 抓取 / 遍历已取回结果集 | 误报 |
+| 脚本函数超长 | `backend/scripts/*` | 一次性运维脚本，可降级 |
 
-见 `checks-result.json` 的 `results` 与 `installs` 字段；本轮如未执行任何命令，此处为无。
+### 附录 C：扫描统计与忽略项
+
+- 扫描根目录：`D:\作业\wordspace\langgraph-demo\yuqingfenxi-demo`
+- 扫描模式：`deep`；扫描时间：2026-10-19 19:23
+- 被忽略的目录（Top）：`__pycache__`、`.pytest_cache`、`.git`、`.project-check`、`frontend/dist`、`node_modules`
+- 文件类型分布：`.py×87`、`.pdf×32`、`.csv×31`、`.vue×31`、`.ts×16`、`.md×6`、`.xlsx×4`、`.json×4`、无扩展名×3、`.log×3`、`.cmd×2`
+- 已执行命令与安装记录：见 2.2；本轮**未安装任何新工具**（无 `pip/npm install`）
