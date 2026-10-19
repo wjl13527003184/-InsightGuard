@@ -7,7 +7,6 @@ PDF 使用 reportlab 内置中文 CID 字体 `STSong-Light`，无需外部字体
 from __future__ import annotations
 
 import csv
-import io
 import os
 from datetime import datetime, timedelta
 from typing import Any
@@ -19,11 +18,11 @@ from app.core import errors as E
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.timeutil import day_start, now, parse_datetime, today
-from app.models.alert import AlertRecord, DispatchOrder
+from app.models.alert import DispatchOrder
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingPost
 from app.models.task import ReportTask
-from app.services import alert_service, cluster_service, config_service, dashboard_service, stats
+from app.services import alert_service, cluster_service, config_service, stats
 from app.services.dashboard_service import distribution, kpi, trend
 
 logger = get_logger(__name__)
@@ -182,8 +181,6 @@ def run_report(task_id: int) -> None:
 
 def collect_data(db: Session, task: ReportTask) -> dict[str, Any]:
     start, end = task.range_start, task.range_end
-    dim_filter = task.dim_filter or {}
-    post_filters = dim_filter.get("postFilters") or {}
 
     summary = kpi(db, days=max(1, (end - start).days))
     data: dict[str, Any] = {

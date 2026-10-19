@@ -91,7 +91,7 @@ def _rule_answer(context: dict[str, Any], question: str) -> str:
     today_ctx = context["today"]
     week = context["week"]
     lines = [
-        f"【当前为规则模式（AI 增强未启用）】",
+        "【当前为规则模式（AI 增强未启用）】",
         f"今日新增负面舆情 {today_ctx['newCount']} 条，待处理 {today_ctx['pendingCount']} 条，"
         f"负面占比 {today_ctx['negativeRatio']}%，平均风险分 {today_ctx['avgRiskScore']}。",
     ]

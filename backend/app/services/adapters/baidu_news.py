@@ -192,7 +192,7 @@ class BaiduNewsAdapter(BaseAdapter):
                     author_match = _RE_AUTHOR.search(tail)
                     if author_match:
                         text = clean_html(author_match.group(1))
-                        text = re.sub(r"\d{4}[-年]\d{1,2}[-月]\d{1,2}日?[\s]*[\d:]*", "", text).strip("  ")
+                        text = re.sub(r"\d{4}[-年]\d{1,2}[-月]\d{1,2}日?[\s]*[\d:]*", "", text).strip()
                         author = text or None
                     time_match = _RE_TIME.search(tail)
                     if time_match:

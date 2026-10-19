@@ -1,0 +1,14 @@
+target-version = "py312"
+line-length = 120
+
+# 只启用「能发现真实缺陷」的规则集：语法错误、未定义名、未使用导入、
+# 导入顺序、常见 bug（可变默认值 / 循环内 except / 断言误用等）。
+# 不启用 UP / D / ANN 等风格类规则，避免一次性产生大量无意义改动。
+[lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+ignore = [
+    "B008", # FastAPI 的 Depends()/Query() 作为默认值是官方的依赖注入写法
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["B011"] # 用例里 assert False 是可读的失败标记

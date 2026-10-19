@@ -10,7 +10,6 @@ import sys
 import time
 
 import httpx
-
 from _bootstrap import bootstrap
 
 BACKEND_DIR = bootstrap()

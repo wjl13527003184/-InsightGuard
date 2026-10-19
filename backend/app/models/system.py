@@ -7,14 +7,13 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
-    Boolean,
     Column,
     DateTime,
     ForeignKey,
     Index,
     Integer,
-    JSON,
     Numeric,
     SmallInteger,
     String,
@@ -24,7 +23,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base, EntityMixin, SoftDeleteMixin, TimestampMixin
+from app.db.base import Base, EntityMixin, TimestampMixin
 
 # ---------------------------------------------------------------- 关联表
 

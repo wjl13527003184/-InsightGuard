@@ -1,0 +1,7 @@
+# 开发/质量工具（不进入运行时镜像）
+# 安装：pip install -r requirements-dev.txt
+ruff==0.17.1
+
+# 用法：
+#   python -m ruff check app tests scripts        # 静态检查（配置见 backend/ruff.toml）
+#   python -m ruff check app tests scripts --fix  # 自动修复可安全修复项

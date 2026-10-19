@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import CurrentUser, get_current_user
 from app.core.response import ok
 from app.db.session import get_db
-from app.services import auth_service, audit
+from app.services import audit, auth_service
 
 router = APIRouter(prefix="/auth", tags=["认证与身份"])
 

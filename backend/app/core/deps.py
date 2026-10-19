@@ -18,7 +18,7 @@ from app.core import errors as E
 from app.core.logging import bind_user
 from app.core.security import decode_token
 from app.db.session import get_db
-from app.models.system import SysPermission, SysRole, SysUser, sys_role_permission, sys_user_role
+from app.models.system import SysPermission, SysUser, sys_role_permission, sys_user_role
 
 bearer_scheme = HTTPBearer(auto_error=False, description="Bearer <access_token>")
 

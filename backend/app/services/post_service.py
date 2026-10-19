@@ -252,27 +252,14 @@ def row_to_dict(
     }
 
 
-def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
-    latest_status = _latest_order_status_subquery().label("dispatch_status")
-    row = db.execute(
-        select(YuqingPost, YuqingAnalysis, latest_status, MonitorSubject.word)
-        .outerjoin(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
-        .outerjoin(MonitorSubject, MonitorSubject.id == YuqingPost.subject_id)
-        .where(YuqingPost.id == post_id, YuqingPost.deleted_at.is_(None))
-    ).first()
-    if row is None:
-        raise E.not_found("舆情不存在或已被删除")
-
-    post, analysis, dispatch_status, subject_word = row
-    data = row_to_dict(post, analysis, dispatch_status, subject_word)
-    data["content"] = post.content
-
+def _detail_orders(db: Session, post_id: int) -> list[dict[str, Any]]:
+    """详情页派单记录：按 id 倒序，只取未软删的。"""
     orders = db.execute(
         select(DispatchOrder)
         .where(DispatchOrder.post_id == post_id, DispatchOrder.deleted_at.is_(None))
         .order_by(DispatchOrder.id.desc())
     ).scalars().all()
-    data["orders"] = [
+    return [
         {
             "id": order.id,
             "orderNo": order.order_no,
@@ -287,6 +274,9 @@ def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
         for order in orders
     ]
 
+
+def _detail_alerts(db: Session, post_id: int) -> list[dict[str, Any]]:
+    """详情页预警记录 + 下发日志；日志按 alertId 归组，用一次 IN 查询取回（避免逐条查）。"""
     alerts = db.execute(
         select(AlertRecord)
         .where(AlertRecord.post_id == post_id, AlertRecord.deleted_at.is_(None))
@@ -313,7 +303,7 @@ def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
                 "createdAt": log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else None,
             }
         )
-    data["alerts"] = [
+    return [
         {
             "id": alert.id,
             "level": alert.level,
@@ -327,24 +317,46 @@ def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
         for alert in alerts
     ]
 
+
+def _detail_cluster(db: Session, analysis: YuqingAnalysis | None) -> dict[str, Any] | None:
+    """详情页所属聚类摘要；未聚类时返回 None。"""
+    cluster_id = analysis.cluster_id if analysis else None
+    if not cluster_id:
+        return None
+    cluster = db.execute(
+        select(YuqingCluster).where(YuqingCluster.id == cluster_id).limit(1)
+    ).scalar_one_or_none()
+    if cluster is None:
+        return None
+    return {
+        "id": cluster.id,
+        "name": cluster.name,
+        "keywords": cluster.keywords,
+        "heat": float(cluster.heat or 0),
+        "trend": cluster.trend,
+    }
+
+
+def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
+    latest_status = _latest_order_status_subquery().label("dispatch_status")
+    row = db.execute(
+        select(YuqingPost, YuqingAnalysis, latest_status, MonitorSubject.word)
+        .outerjoin(YuqingAnalysis, YuqingAnalysis.post_id == YuqingPost.id)
+        .outerjoin(MonitorSubject, MonitorSubject.id == YuqingPost.subject_id)
+        .where(YuqingPost.id == post_id, YuqingPost.deleted_at.is_(None))
+    ).first()
+    if row is None:
+        raise E.not_found("舆情不存在或已被删除")
+
+    post, analysis, dispatch_status, subject_word = row
+    data = row_to_dict(post, analysis, dispatch_status, subject_word)
+    data["content"] = post.content
+
+    data["orders"] = _detail_orders(db, post_id)
+    data["alerts"] = _detail_alerts(db, post_id)
     if post.event_id:
         data["event"] = event_service.event_summary(db, post.event_id)
-    cluster = db.execute(
-        select(YuqingCluster)
-        .where(YuqingCluster.id == (analysis.cluster_id if analysis else None))
-        .limit(1)
-    ).scalar_one_or_none()
-    data["cluster"] = (
-        {
-            "id": cluster.id,
-            "name": cluster.name,
-            "keywords": cluster.keywords,
-            "heat": float(cluster.heat or 0),
-            "trend": cluster.trend,
-        }
-        if cluster
-        else None
-    )
+    data["cluster"] = _detail_cluster(db, analysis)
     return data
 
 

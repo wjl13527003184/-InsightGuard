@@ -28,7 +28,14 @@ from sqlalchemy import select, update  # noqa: E402
 from app.core.config import settings, validate_runtime_config  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
-from app.models import CollectAdapter, MonitorKeywordRule, MonitorNegativeWord, MonitorSubject, MonitorWhitelist, YuqingSource  # noqa: E402
+from app.models import (  # noqa: E402
+    CollectAdapter,
+    MonitorKeywordRule,
+    MonitorNegativeWord,
+    MonitorSubject,
+    MonitorWhitelist,
+    YuqingSource,
+)
 from app.services.matcher import invalidate_matcher  # noqa: E402
 
 # ---------------------------------------------------------------- 主题定义

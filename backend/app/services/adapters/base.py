@@ -53,6 +53,12 @@ class BaseAdapter(ABC):
             "Accept-Language": "zh-CN,zh;q=0.9",
         })
 
+    # ---------------------------------------------------------------- 抓取
+
+    @abstractmethod
+    def fetch(self, params: dict[str, Any] | None = None) -> list[RawPost]:
+        """抓取一批舆情；子类必须实现（参数含义见类文档）。"""
+
     # ---------------------------------------------------------------- 参数
 
     def keyword(self, params: dict[str, Any] | None) -> str:

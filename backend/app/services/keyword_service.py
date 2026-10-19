@@ -435,7 +435,7 @@ def recommend_negative_words(db: Session, *, subject_id: int, top_n: int = 10) -
     counter: Counter[str] = Counter()
     for title, content in contents:
         text = f"{title or ''} {content or ''}"
-        for word, start, end in segment(text):
+        for word, _start, _end in segment(text):
             if len(word) < 2 or word in STOPWORDS or word in existing or word in tokens:
                 continue
             if word.isdigit():

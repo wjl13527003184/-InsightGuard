@@ -5,8 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime, time
 
 from sqlalchemy import (
-    BigInteger,
     CHAR,
+    BigInteger,
     Date,
     DateTime,
     Index,

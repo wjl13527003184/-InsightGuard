@@ -81,7 +81,7 @@ def build_for_event(db: Session, event_id: str) -> dict[str, Any]:
     nodes: list[YuqingPropagationNode] = []
     edges: list[YuqingPropagationEdge] = []
 
-    for post, influence in zip(posts, influences):
+    for post, influence in zip(posts, influences, strict=False):
         platform = post.platform_code or "unknown"
         if platform not in platform_nodes:
             node = YuqingPropagationNode(

@@ -7,12 +7,12 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Date,
     DateTime,
     Index,
     Integer,
-    JSON,
     Numeric,
     SmallInteger,
     String,
@@ -21,7 +21,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, EntityMixin, TimestampMixin
+from app.db.base import Base, EntityMixin
 
 
 class CollectTask(EntityMixin, Base):

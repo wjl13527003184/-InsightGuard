@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.deps import CurrentUser, require_permission
-from app.core.response import ok, page as page_payload
+from app.core.response import ok
+from app.core.response import page as page_payload
 from app.core.timeutil import parse_datetime
 from app.db.session import get_db
 from app.services import audit, report_service

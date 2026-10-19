@@ -22,7 +22,7 @@ from sqlalchemy import create_engine, select, text  # noqa: E402
 from app.core.config import settings, validate_runtime_config  # noqa: E402
 from app.core.logging import get_logger, setup_logging  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
-from app.core.timeutil import now, today  # noqa: E402
+from app.core.timeutil import today  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import SessionLocal, engine  # noqa: E402
 from app.models import (  # noqa: E402,F401  导入以注册元数据

@@ -12,7 +12,6 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import errors as E
-from app.core.config import settings
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingPost, YuqingPostTerm
 from app.services import collect_service, embedding_service, post_service

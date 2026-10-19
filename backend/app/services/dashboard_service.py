@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.constants import NEGATIVE_LEVEL_MIN_COMPLAINT, NEGATIVE_LEVEL_MIN_CRISIS
 from app.core.logging import get_logger
-from app.core.timeutil import day_start, day_range, now, today
+from app.core.timeutil import day_range, day_start, now, today
 from app.models.alert import AlertRecord
 from app.models.keyword import MonitorSubject
 from app.models.post import YuqingAnalysis, YuqingPost, YuqingSource

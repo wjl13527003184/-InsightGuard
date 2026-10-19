@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.deps import CurrentUser, require_permission
-from app.core.response import ok, page as page_payload
+from app.core.response import ok
+from app.core.response import page as page_payload
 from app.db.session import get_db
 from app.services import audit, collect_service, config_service
 
