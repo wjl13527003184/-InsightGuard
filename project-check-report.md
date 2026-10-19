@@ -43,6 +43,7 @@
 - **批量入库的 LLM 复核改为按任务抽样（P2，实测最大收益）**：根因是「LLM 已启用 + 每条入库舆情同步调一次 DeepSeek（≈3s/条）」，既拖慢造数/导入，又长期占满 `TASK_WORKERS=4` 线程池饿死聚类任务（`ERR-003` 的真因）。改为新增 `INGEST_LLM_MAX_PER_TASK`（默认 5）、任务内跨分片共享额度，**造数 60 条 115.65s → 14.21s**。
 - **测试回路恢复**：MySQL 启动后 `python -m pytest -q` **全绿（80 用例 / 1 skip）**，`ERR-002` 端到端验证通过，`ERR-003` 不再 flaky。
 - **结构性拆分（P2）**：`collect_service.py` 由 **1042 行降到 640 行**，解析层与入库管线拆为 `ingest_parser.py` / `ingest_pipeline.py`；`ingest_batch`（145 行）拆成 4 个阶段函数。对外导入路径零改动。
+- **静态检查接入（P3→已做）**：`ruff` + `ruff.toml` + `requirements-dev.txt`，首跑 **46 项 → 0 项**；其中 `BaseAdapter` 补抽象方法、`report_service` 死变量、`.strip("  ")` 误用等属真实问题而非风格噪音。
 
 ## 二、实测验证结果
 
@@ -53,7 +54,8 @@
 | `py-pytest` | 可用（MySQL 已启动） | `.:1` |
 | `py-compileall` | 可用 | `.:1` |
 | `npm run type-check` / `build` | 可用 | `frontend/package.json#scripts` |
-| `ruff` / `flake8` / `eslint` | 项目未配置 | 属配置缺失（`DEP-002` 类），非环境问题 |
+| `ruff`（后端静态检查） | ✅ 已接入：`backend/ruff.toml` + `requirements-dev.txt`（`ruff==0.17.1`），当前 `All checks passed` | 本轮新增 |
+| `flake8` / `eslint` | 未配置 | `ruff` 已覆盖后端 `E4/E7/E9 + F + I + B`；前端由 `vue-tsc`（类型）+ `vite build` 把关 |
 | `pip check` / `npm audit` | 未列入本轮授权范围 | 不计为项目结论 |
 
 ### 2.2 执行结果
@@ -176,7 +178,7 @@
 ### 其余风险清单（不逐条展开）
 
 - ~~`QUA-001` `collect_service.py` 989 行~~ → ✅ **已拆分**：`ingest_parser.py`（解析与数据结构）+ `ingest_pipeline.py`（入库管线），`collect_service.py` 降至 **640 行**；原 `QUA-006`（`collect_service` 超长函数）随 `ingest_batch` 拆成 4 个阶段函数一并消除
-- `QUA-002`~`QUA-012` 仍有 10 个函数超 80 行（`alert_service` / `analysis_service` / `cluster_service` / `dispatch_service` / `keyword_service` / `matcher` / `post_service` / `propagation_service` / 2 个脚本）：逐条拆，单条约 3h
+- `QUA-002`~`QUA-011` 仍有 9 个函数超 80 行（`alert_service` / `analysis_service` / `cluster_service` / `dispatch_service` / `keyword_service` / `matcher` / `propagation_service` / 2 个脚本）：逐条拆，单条约 3h；`post_service.get_post_detail` 已拆完
 - `QUA-002` / `QUA-011` / `QUA-015` 嵌套 ≥5 层分支（`core/security.py`、`post_service.py`、`scripts/smoke_test.py`）：用 guard clause 拉平，单条 1h
 
 ## 五、建议（Suggestion）—— 可维护性改进
@@ -204,7 +206,7 @@
 | `.gitignore` 增加 `~$*`（Office 临时锁文件） | ✅ 本轮新增 |
 | `LICENSE`（`DEP-001`） | ⏳ 待定：若为课程/演示仓库可显式标注「仅供学习，不授权分发」 |
 | CI（`DEP-002`） | ⏳ 待定：仓库托管在 Gitee（`origin`），GitHub Actions 不会触发；如需自动化，应配置 Gitee Go 流水线，至少执行 `compileall` + `pytest` + `type-check` + `build` |
-| lint 工具（`ruff` / `eslint`） | ⏳ 建议补：当前无任何 lint/format 工具，`QUA` 类问题只能靠人工发现 |
+| lint 工具（`ruff`） | ✅ 本轮接入：`backend/ruff.toml`（E4/E7/E9 + F + I + B）+ `requirements-dev.txt`；首跑 46 项 → 0 项 |
 
 ### 5.3 依赖清单一致性
 
@@ -224,7 +226,7 @@
 - **`ingest_batch` 拆分**：原 145 行的单体函数拆为 `_select_candidates`（纯计算匹配 + 批内去重）→ `_existing_dedup_hashes`（批量探测）→ `_write_candidate`（SAVEPOINT 落库 + 分析 + 预警）→ `_bump_counters`（命中回写），编排函数降到约 40 行，每个阶段独立可读、可改。
 - **兼容性**：`collect_service` 保留 `RawPost` / `IngestStats` / `build_rows` / `ingest_batch` / `index_terms` / `_source_weight` / `DEFAULT_FIELD_MAP` / `MAX_TITLE` 等符号的再导出，`api/v1/collect.py`、`search_service`、`post_service`、`adapters/base.py`、`scripts/` 的既有导入路径**零改动**。
 - **验证**：`compileall` = 0、导入图校验通过、`pytest -q` **80 passed / 1 skipped**。
-- **剩余**：其他模块仍有 10 个 >80 行的函数（`QUA-002`~`QUA-012`），按「拆一个 → 跑一次全量」继续，`backend/scripts/*` 的一次性脚本可跳过。
+- **剩余**：其他模块仍有 9 个 >80 行的函数（`QUA-002`~`QUA-011`），按「拆一个 → 跑一次全量」继续，`backend/scripts/*` 的一次性脚本可跳过。
 
 ## 六、依赖与结构健康度
 
@@ -257,11 +259,14 @@
 - [x] 造数耗时归因并压到 20s 内（5.1）——实测 14.21s
 - [x] `collect_service` 模块级拆分（`QUA-001`）：1042 → 640 行，新增 `ingest_parser.py` / `ingest_pipeline.py`
 - [x] `ingest_batch` 超长函数拆分（原 `QUA-006`）：拆为 `_select_candidates` / `_write_candidate` / `_bump_counters`
-- [ ] 剩余 10 个 >80 行函数（`QUA-002`~`QUA-012`）逐条处理——「拆一个 → 跑一次全量」
+- [x] 接入 `ruff` 静态检查（首跑 46 项 → 0 项）
+- [x] `post_service.get_post_detail` 拆分（100 行 → 4 个函数，`QUA-008` 消除）
+- [ ] 剩余 9 个 >80 行函数（`QUA-002`~`QUA-011`）逐条处理——「拆一个 → 跑一次全量」
 
 ### 🥉 锦上添花（P3）
 
-- [ ] `LICENSE`、Gitee Go 流水线、`ruff` + `eslint`
+- [x] `ruff` 接入（后端静态检查）
+- [ ] `LICENSE`、Gitee Go 流水线、前端 `eslint`
 - [ ] `QUA-016/017` 页面骨架抽壳（收益/风险比不佳，除非新增同类页面）
 
 ## 八、修复记录（本轮已执行）
@@ -326,6 +331,16 @@
 
 **复扫**：`QUA-001`（源文件过长）与 `collect_service` 超长函数两项消失（resolved 4 → **6**，worsened 0）；新增项为 3 对页面骨架重复（配对噪声，见四）与 1 条 `PERF-007`（`ingest_pipeline` 逐行落库，属固有设计，见附录 B）。
 
+### 第 7 批：接入静态检查 + 消除真实缺陷
+
+| # | 处理项 | 改动文件 | 验证证据 |
+|---|---|---|---|
+| 1 | 接入 ruff：`select = ["E4","E7","E9","F","I","B"]`，`line-length=120`，`B008`（FastAPI `Depends()` 默认值）与测试 `B011` 例外；依赖固定为 `requirements-dev.txt` | `backend/ruff.toml`、`backend/requirements-dev.txt`（均新增） | 首跑 **46 项 → 0 项**（`All checks passed`） |
+| 2 | 自动修复 40 项：24 处未使用导入（多为各 `api/v1/*` 里遗留的 `datetime`）、导入顺序、f-string 无占位符 | 21 个文件（批量） | `ruff --fix` + 全量测试 |
+| 3 | 人工处理 6 项：`base.py` 补 `@abstractmethod fetch`（子类均已实现，契约显式化）、`baidu_news.py` `.strip("  ")` → `.strip()`、`keyword_service.py` 未用循环变量改名、`propagation_service.py` `zip(strict=False)`、删除 `report_service.collect_data` 里未被使用的 `post_filters` 死变量 | 5 个文件 | `ruff` 0 项、`pytest` 全绿 |
+| 4 | `post_service.get_post_detail`（100 行）拆为 `_detail_orders` / `_detail_alerts` / `_detail_cluster` + 25 行编排函数 | `app/services/post_service.py` | `pytest` 全绿；复扫 `post_service` 超长函数消失（10 → 9） |
+| 5 | README 同步：用例数 74 → 80、删除已失效的「数据依赖提醒」、补 `ruff` 命令与新配置项 `INGEST_LLM_MAX_PER_TASK` | `README.md` | 文档与实测一致 |
+
 ### 复扫复测结论
 
 | 指标 | 结果 |
@@ -337,6 +352,7 @@
 | 第 4 批复扫 | `--diff` 结果不变（resolved 4 / new 3 / worsened 0），说明批量化改造未引入新问题 |
 | 第 5 批回归 | `pytest -q` = **80 passed / 1 skipped**；`test_generate_and_list_posts` 115.65s → **14.21s**；`test_import_negative_only` 3.42~4.11s 通过；`test_cluster_task` 6.84s 通过 |
 | 第 6 批回归 | 拆分后 `pytest -q` = **80 passed / 1 skipped**，造数 13.95s、聚类 9.98s；`--diff` resolved **6** / worsened **0** |
+| 第 7 批复测 | `ruff check` = **All checks passed**、`compileall` = 0、`pytest -q` = **80 passed / 1 skipped**；复扫超长函数 10 → **9** |
 | 后端端到端 | ⚠️ 未执行（MySQL 停机 + 无启动权限），已在 2.3 登记为待复测 |
 | 是否整批回滚 | 否——目标项已 resolved、无恶化，剩余检查项阻塞原因为环境 |
 
