@@ -27,12 +27,14 @@ from app.models.keyword import MonitorKeywordRule, MonitorNegativeWord, MonitorS
 from app.models.post import YuqingPost, YuqingPostTerm, YuqingSource
 from app.models.task import CollectTask
 from app.services import alert_service, analysis_service, event_service
-from app.services.matcher import KeywordMatcher, get_matcher, invalidate_matcher, segment
+from app.services.matcher import KeywordMatcher, MatchOutcome, get_matcher, invalidate_matcher, segment
 
 logger = get_logger(__name__)
 
 #: 单次事务提交的行数（避免长事务与大内存占用）
 CHUNK_SIZE = 200
+#: 内容指纹批量探测的分片大小（避免单条 SQL 的 IN 参数过多）
+DEDUP_PROBE_CHUNK = 500
 #: 字段长度约束（EDGE-004）
 MAX_TITLE = 512
 MAX_AUTHOR = 128
@@ -410,23 +412,31 @@ def build_rows(
 # ---------------------------------------------------------------- 入库管线
 
 
+def _source_weight_map(db: Session) -> dict[str, float]:
+    """平台编码 / 名称 → 权重映射，批量入库时一次取回，避免逐条 SELECT。"""
+    rows = db.execute(
+        select(YuqingSource.code, YuqingSource.name, YuqingSource.weight).where(
+            YuqingSource.deleted_at.is_(None)
+        )
+    ).all()
+    weights: dict[str, float] = {}
+    for code, _name, weight in rows:
+        if code:
+            weights[str(code)] = float(weight or 1)
+    # 名称仅作兜底，且不覆盖编码权重（与原逐条实现「先编码后名称」的优先级一致）
+    for _code, name, weight in rows:
+        if name and str(name) not in weights:
+            weights[str(name)] = float(weight or 1)
+    return weights
+
+
 def _source_weight(db: Session, platform_code: str) -> float:
-    row = db.execute(
-        select(YuqingSource).where(YuqingSource.code == platform_code, YuqingSource.deleted_at.is_(None))
-    ).scalar_one_or_none()
-    if row is not None:
-        return float(row.weight or 1)
-    by_name = db.execute(
-        select(YuqingSource).where(YuqingSource.name == platform_code, YuqingSource.deleted_at.is_(None))
-    ).scalar_one_or_none()
-    return float(by_name.weight or 1) if by_name else 1.0
+    """单条入口（`post_service` 重算单条时使用）；批量场景请用 `_source_weight_map`。"""
+    return _source_weight_map(db).get(platform_code, 1.0)
 
 
-def index_terms(db: Session, post_id: int, post: RawPost) -> None:
-    """写入倒排表，支撑关键词检索与统计（R-05）。
-
-    公开 API：供采集入库与「重建索引」共同使用（原为私有函数 `_index_terms`）。
-    """
+def build_term_rows(post_id: int, post: RawPost) -> list[dict[str, Any]]:
+    """构造倒排表行（纯计算：便于批量写入与单测）。"""
     rows: list[dict[str, Any]] = []
     for field_name, text in (("title", post.title), ("content", post.content), ("author", post.author or "")):
         if not text:
@@ -438,8 +448,29 @@ def index_terms(db: Session, post_id: int, post: RawPost) -> None:
                 continue
             seen.add(word)
             rows.append({"post_id": post_id, "term": word[:64], "field": field_name, "pos": start})
+    return rows
+
+
+def index_terms(db: Session, post_id: int, post: RawPost) -> None:
+    """写入倒排表，支撑关键词检索与统计（R-05）。
+
+    公开 API：供采集入库与「重建索引」共同使用（原为私有函数 `_index_terms`）。
+    """
+    rows = build_term_rows(post_id, post)
     if rows:
         db.bulk_insert_mappings(YuqingPostTerm, rows)
+
+
+def _existing_dedup_hashes(db: Session, hashes: set[str]) -> set[str]:
+    """批量探测内容指纹是否已入库（分片 IN，避免单条 SQL 参数过多）。"""
+    found: set[str] = set()
+    items = list(hashes)
+    for start in range(0, len(items), DEDUP_PROBE_CHUNK):
+        chunk = items[start:start + DEDUP_PROBE_CHUNK]
+        found.update(
+            db.execute(select(YuqingPost.dedup_hash).where(YuqingPost.dedup_hash.in_(chunk))).scalars()
+        )
+    return found
 
 
 def ingest_batch(
@@ -451,11 +482,18 @@ def ingest_batch(
     trigger_alert: bool = True,
     stats: IngestStats | None = None,
 ) -> IngestStats:
-    """批量入库：匹配 -> 打分 -> 建事件 -> 触发预警。"""
+    """批量入库：匹配 -> 打分 -> 建事件 -> 触发预警。
+
+    三处逐条 SQL 收敛为整批一次：平台权重预取（`_source_weight_map`）、内容指纹
+    分片批量探测（`_existing_dedup_hashes`）、倒排行合并写入（`build_term_rows`）。
+    """
     stats = stats or IngestStats(total=len(posts))
     subject_counter: dict[int, int] = {}
     word_counter: dict[str, int] = {}
+    weights = _source_weight_map(db)
 
+    matched: list[tuple[RawPost, MatchOutcome, str, str, datetime]] = []
+    batch_hashes: set[str] = set()
     for post in posts:
         if not post.title and not post.content:
             stats.skipped += 1
@@ -469,15 +507,28 @@ def ingest_batch(
         dedup_hash = event_service.compute_dedup_hash(
             post.platform_code, post.author, post.title, post.content
         )
-        exists = db.execute(
-            select(YuqingPost.id).where(YuqingPost.dedup_hash == dedup_hash)
-        ).scalar_one_or_none()
-        if exists:
+        if dedup_hash in batch_hashes:
+            stats.duplicated += 1
+            continue
+        batch_hashes.add(dedup_hash)
+        matched.append(
+            (
+                post,
+                match,
+                dedup_hash,
+                event_service.compute_event_id(match.subject_id, post.title, post.content),
+                post.publish_time or now(),
+            )
+        )
+
+    existing_hashes = _existing_dedup_hashes(db, batch_hashes) if batch_hashes else set()
+    term_rows: list[dict[str, Any]] = []
+
+    for post, match, dedup_hash, event_id, publish_time in matched:
+        if dedup_hash in existing_hashes:
             stats.duplicated += 1
             continue
 
-        publish_time = post.publish_time or now()
-        event_id = event_service.compute_event_id(match.subject_id, post.title, post.content)
         entity = YuqingPost(
             event_id=event_id,
             title=post.title[:MAX_TITLE],
@@ -511,7 +562,7 @@ def ingest_batch(
 
         analysis = analysis_service.analyze(
             db, entity, match,
-            platform_weight=_source_weight(db, post.platform_code),
+            platform_weight=weights.get(post.platform_code, 1.0),
             owner_dept=match.owner_dept,
         )
         event_service.upsert_event(
@@ -523,7 +574,7 @@ def ingest_batch(
             publish_time=publish_time,
             risk_score=analysis.risk_score,
         )
-        index_terms(db, entity.id, post)
+        term_rows.extend(build_term_rows(entity.id, post))
 
         stats.inserted += 1
         if match.subject_id:
@@ -538,6 +589,8 @@ def ingest_batch(
             if result.get("triggered"):
                 stats.alerts += 1
 
+    if term_rows:
+        db.bulk_insert_mappings(YuqingPostTerm, term_rows)
     db.flush()
     if subject_counter:
         for subject_id, count in subject_counter.items():

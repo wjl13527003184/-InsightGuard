@@ -50,3 +50,7 @@ pytest-cov==6.0.0
 # faiss-cpu==1.9.0.post1
 # 若希望复用现有 LangGraph 演示代码的依赖，可另行安装：
 # langchain-deepseek>=1.1.0
+#
+# 说明：以上依赖按设计为「可选」——未安装时语义检索/向量化自动降级为规则打分
+# （`analysis.model_version = rule-fallback`），不进入 pip 依赖树，也不阻塞服务启动
+# 与请求链路（NFR-013）。因此 `sentence_transformers` 出现于代码但不在本清单，属预期。
