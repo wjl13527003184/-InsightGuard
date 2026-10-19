@@ -39,7 +39,8 @@
 - **已修复 2 条实测错误**：`ERR-002`（导入用例硬编码「深大」样本，主题词一切换即红灯）、`ERR-003`（聚类用例固定次数轮询导致 flaky）。
 - **重复代码**：本轮把「详情抽屉状态 + `openPost`」在 6 个视图中的重复实现收敛为 `usePostDetail()`；把 `.mt14/.mt10/.ml8` 等 7 处局部样式收敛为全局工具类。
 - **配置补齐**：新增 `.editorconfig`；`npm run build` 前置 `vue-tsc --noEmit`，消除「构建通过但类型检查红灯」的盲区（`ERR-001` 类问题）。
-- **未能验证**：后端 `pytest` 全量因本机 MySQL 服务停机（且当前会话无权限启动）无法执行，属**环境缺失**而非项目缺陷；改动已通过 `compileall` 与新增的数据库无关单测验证。
+- **入库管线批量化（P2）**：`ingest_batch` 中「平台权重 / 内容指纹 / 倒排行」三处逐条 SQL 收敛为整批一次，单条舆情入库的 SQL 往返由 **4~5 次降到约 2 次**（不含分析/事件/预警自身的读写）。
+- **未能验证**：后端 `pytest` 全量因本机 MySQL 服务停机（且当前会话无权限启动）无法执行，属**环境缺失**而非项目缺陷；改动已通过 `compileall`、导入图校验与新增的 6 条数据库无关单测验证。
 
 ## 二、实测验证结果
 
@@ -63,6 +64,9 @@
 | 4 | `npm run type-check`（`vue-tsc --noEmit`） | `frontend/` | 0 | ✅ 通过（改造后复测仍为 0） | ~10s |
 | 5 | `npm run build` | `frontend/` | 0 | ✅ 通过，产物 `dist/`（element 1.09MB / charts 624KB，gzip 后 342KB / 208KB） | 7.9s |
 | 6 | `python -m pytest tests/test_task_polling.py -q` | `backend/` | 0 | ✅ `3 passed` —— 新增的数据库无关单测，锁定 `wait_for_task` 的截止时间语义 | 2s |
+| 7 | `python -m pytest tests/test_ingest_terms.py tests/test_task_polling.py -q` | `backend/` | 0 | ✅ `6 passed` —— 入库批量化后新增 3 条倒排表构造单测 | 3s |
+| 8 | `python -m compileall -q app scripts tests` | `backend/` | 0 | ✅ 改完 `collect_service` 后无语法错误 | 0.9s |
+| 9 | `python -c "import app.main, app.api.v1.collect, app.services.{collect,post,search}_service, app.services.adapters.base"` | `backend/` | 0 | ✅ `IMPORT-OK`：改动后导入图无断裂、无循环导入 | 1.5s |
 
 > 说明：第 1、2 项失败**不计为项目缺陷**。第 3、4、5、6 项构成本轮改动的验证回路。
 
@@ -157,11 +161,12 @@
 | `backend/app/services/alert_service.py:430` | 循环内 `db.add` | **误报**：遍历通知渠道并在循环内插入日志，无逐条查询 |
 | `backend/app/services/adapters/bilibili.py:111` | 循环内调用 | **误报**：关键词 × 页码的 HTTP 抓取循环，与数据库无关 |
 | `backend/app/services/dashboard_service.py:178` | 循环内调用 | **误报**：遍历的正是 `db.execute(stmt).all()` 一次性取回的结果集 |
-| `backend/app/services/collect_service.py:459` | 循环内 `db` 调用 | **部分成立**：批量入库逐条匹配 + 建事件 + 触发预警，逐行写入不可避免但可批量 flush；这也是造数用例 143.9s 的疑似来源 |
+| `backend/app/services/collect_service.py:459` | 循环内 `db` 调用 | **部分成立，已优化**：逐条入库时每行额外产生 3~4 次 SQL（平台权重 1~2 次、指纹探测 1 次、倒排 1 次），本轮已收敛为整批一次（见八·第 4 批） |
 
 - **修复动作**：
-  1. 优先处理 `collect_service` 批量入库的写入批次（`db.flush()` 频次 / `bulk_save_objects`），并用造数用例耗时做基准回归
-  2. 其余条目在下次扫描时按附录 B 白名单跳过
+  1. ✅ 已完成：`ingest_batch` 的「平台权重预取 + 指纹分片批量探测 + 倒排行合并写入」
+  2. ⏳ 待做：造数用例 143.9s 的耗时归因（LLM 逐条调用 / jieba 首载 / 逐条 flush），需 MySQL 可用后分段计时
+  3. 其余条目在下次扫描时按附录 B 白名单跳过
 
 ### 其余风险清单（不逐条展开）
 
@@ -194,7 +199,16 @@
 ### 5.3 依赖清单一致性
 
 - **证据**：`backend/requirements.txt` 里 `sentence-transformers` / `faiss-cpu` 为注释状态（按设计可选，缺失时 `embedding_service` 捕获异常降级，符合「AI 与向量服务不阻塞请求链路」约束）
-- **建议**：在 `requirements.txt` 的「可选依赖」段追加一句说明——`可选依赖不写入 pip 依赖树，缺失时降级为规则打分（rule-fallback）`，避免新人误以为是漏装
+- **状态**：✅ 已在该段追加说明——可选依赖不进入 pip 依赖树，缺失时降级为规则打分（`model_version = rule-fallback`），因此 `sentence_transformers` 出现在代码里但不在清单中属预期
+
+### 5.4 为什么本轮不做「989 行拆分 / 超长函数拆分」
+
+- **判断依据**：这两项是纯结构调整，收益在可读性，风险在「行为不变」的证明成本。当前唯一能跑的端到端套件依赖 MySQL（本机不可用），拆分后**无法用测试证明行为未变**，只能靠人工通读，风险收益比不成立。
+- **执行顺序建议**：
+  1. 先让 `python -m pytest -q` 在可用环境跑绿（`ERR-002` 已解耦，可直接复测）
+  2. 再按「拆一个函数 → 跑一次全量」的节奏推进 `QUA-003~014`
+  3. 最后处理 `collect_service` 的模块级拆分（解析 / 入库 / 编排 / 造数 四个接缝已在代码中用分节注释标出，拆分成本低于预期）
+- **本轮已做的低风险替代**：把入库管线里的纯计算抽成 `build_term_rows()`（无副作用、可单测），已验证拆分手法在本项目可行。
 
 ## 六、依赖与结构健康度
 
@@ -212,6 +226,7 @@
 - [x] `ERR-003` 轮询改造 + 数据库无关单测
 - [x] `QUA-018/019/020`（旧 ID：Analysis↔MyTodo、Analysis↔Search、ConfigView↔ModelView）重复代码收敛
 - [x] `.editorconfig`、`.gitignore(~$*)`、`build` 前置类型检查
+- [x] 入库管线批量化（权重预取 / 指纹批量探测 / 倒排合并写入）
 
 ### 🥇 下一批（P1，需 MySQL 环境，0.5 天）
 
@@ -220,9 +235,10 @@
 
 ### 🥈 计划处理（P2，1~2 天）
 
-- [ ] `collect_service` 入库批次优化 + 造数耗时压到 20s 内（5.1）
-- [ ] `collect_service` 989 行拆分（`QUA-001`）
-- [ ] 超长函数（`QUA-003`~`014`）按「先补测试、后拆分」逐条处理
+- [x] `collect_service` 入库管线批量化（PERF-003 部分成立项）——已把逐条 SQL 收敛为整批一次
+- [ ] 造数耗时归因并压到 20s 内（5.1）——需 MySQL 可用后分段计时
+- [ ] `collect_service` 989 行拆分（`QUA-001`）——**本轮有意不做**，理由见 5.4
+- [ ] 超长函数（`QUA-003`~`014`）按「先补测试、后拆分」逐条处理——同上，需先有可运行的测试回路
 
 ### 🥉 锦上添花（P3）
 
@@ -258,6 +274,17 @@
 | 1 | 新增 `.editorconfig` | `.editorconfig`（新增） | `--diff` 报告 `DEP-002` 已解决 |
 | 2 | `.gitignore` 增加 `~$*`（Office 锁文件） | `.gitignore` | `git status` 无锁文件残留 |
 
+### 第 4 批：入库管线批量化（对应 PERF-003「部分成立」）
+
+| # | 处理项 | 改动文件 | 验证证据 |
+|---|---|---|---|
+| 1 | 新增 `_source_weight_map()` 预取「编码/名称 → 权重」，替换逐条 `_source_weight()`（保留单条入口供 `post_service.reanalyze` 使用） | `backend/app/services/collect_service.py` | `compileall` = 0、`IMPORT-OK` |
+| 2 | 新增 `_existing_dedup_hashes()`：内容指纹按 `DEDUP_PROBE_CHUNK=500` 分片批量探测；批内重复由 `batch_hashes` 拦截；SAVEPOINT + `IntegrityError` 兜底保留 | 同上 | 同上 |
+| 3 | 抽出纯函数 `build_term_rows()`，倒排行按批合并为一次 `bulk_insert_mappings`（`index_terms()` 保留给「重建索引」） | 同上 | `pytest tests/test_ingest_terms.py` → `3 passed` |
+| 4 | `requirements.txt` 补「可选依赖不进入 pip 依赖树、不阻塞请求链路」说明 | `backend/requirements.txt` | 纯注释，无行为变化 |
+
+**效果（静态口径）**：单条舆情入库期间的额外 SQL 由「权重 1~2 次 + 指纹 1 次 + 倒排 1 次」＝ 4~5 次，收敛为整批 3 次（分析写入、事件维护、预警触发自身的读写不变）。本轮**未做数据库基准测量**，故不宣称耗时下降比例。
+
 ### 复扫复测结论
 
 | 指标 | 结果 |
@@ -265,7 +292,8 @@
 | `--diff` 已解决 | **4 项**：旧 `QUA-018/019/020`（3 对重复代码）+ `DEP-002`（缺 `.editorconfig`） |
 | `--diff` 恶化 | **0 项** |
 | `--diff` 新增 | 3 项（16 行重复对）：经 `git diff --stat` 核实本轮对相关文件**只有删除**，系「配对重排 + 46 条上限截断」导致的噪声对，不计为回归 |
-| 重跑受影响 check | `npm run type-check` = 0、`npm run build` = 0、`compileall` = 0、新增单测 `3 passed` |
+| 重跑受影响 check | `npm run type-check` = 0、`npm run build` = 0、`compileall` = 0、数据库无关单测 `6 passed`、导入图 `IMPORT-OK` |
+| 第 4 批复扫 | `--diff` 结果不变（resolved 4 / new 3 / worsened 0），说明批量化改造未引入新问题 |
 | 后端端到端 | ⚠️ 未执行（MySQL 停机 + 无启动权限），已在 2.3 登记为待复测 |
 | 是否整批回滚 | 否——目标项已 resolved、无恶化，剩余检查项阻塞原因为环境 |
 
