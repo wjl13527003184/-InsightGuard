@@ -44,6 +44,7 @@
 - **测试回路恢复**：MySQL 启动后 `python -m pytest -q` **全绿（80 用例 / 1 skip）**，`ERR-002` 端到端验证通过，`ERR-003` 不再 flaky。
 - **结构性拆分（P2）**：`collect_service.py` 由 **1042 行降到 640 行**，解析层与入库管线拆为 `ingest_parser.py` / `ingest_pipeline.py`；`ingest_batch`（145 行）拆成 4 个阶段函数。对外导入路径零改动。
 - **静态检查接入（P3→已做）**：`ruff` + `ruff.toml` + `requirements-dev.txt`，首跑 **46 项 → 0 项**；其中 `BaseAdapter` 补抽象方法、`report_service` 死变量、`.strip("  ")` 误用等属真实问题而非风格噪音。
+- **超长函数拆分（P2 续）**：本轮再拆 4 个核心函数——`matcher.match`（113 行）、`analysis_service.analyze`（86 行）、`alert_service.trigger`（97 行）、`cluster_service.run_clustering`（129 行）；超长函数从 10 个降到 **5 个**（另有 `alert_service.py` 因拆分后增行升至 833 行，见四）。
 
 ## 二、实测验证结果
 
@@ -178,7 +179,8 @@
 ### 其余风险清单（不逐条展开）
 
 - ~~`QUA-001` `collect_service.py` 989 行~~ → ✅ **已拆分**：`ingest_parser.py`（解析与数据结构）+ `ingest_pipeline.py`（入库管线），`collect_service.py` 降至 **640 行**；原 `QUA-006`（`collect_service` 超长函数）随 `ingest_batch` 拆成 4 个阶段函数一并消除
-- `QUA-002`~`QUA-011` 仍有 9 个函数超 80 行（`alert_service` / `analysis_service` / `cluster_service` / `dispatch_service` / `keyword_service` / `matcher` / `propagation_service` / 2 个脚本）：逐条拆，单条约 3h；`post_service.get_post_detail` 已拆完
+- `dispatch_service.review`（92 行）、`keyword_service.recommend_negative_words`（84 行）、`propagation_service.build_for_event` / `get_propagation`（89 / 90 行）仍超 80 行；两个 `backend/scripts/*` 的一次性脚本可跳过
+- ⚠️ `alert_service.py` 升至 **833 行**（超 800 阈值）：`trigger` 拆分新增了 3 个带文档的辅助函数，抵消了压缩量。建议下轮把 `_send_message / _send_email / _send_sms / _send_phone / dispatch_notifications` 抽到 `alert_notify.py`（约 −130 行），比继续在本文件里压更划算
 - `QUA-002` / `QUA-011` / `QUA-015` 嵌套 ≥5 层分支（`core/security.py`、`post_service.py`、`scripts/smoke_test.py`）：用 guard clause 拉平，单条 1h
 
 ## 五、建议（Suggestion）—— 可维护性改进
@@ -226,7 +228,7 @@
 - **`ingest_batch` 拆分**：原 145 行的单体函数拆为 `_select_candidates`（纯计算匹配 + 批内去重）→ `_existing_dedup_hashes`（批量探测）→ `_write_candidate`（SAVEPOINT 落库 + 分析 + 预警）→ `_bump_counters`（命中回写），编排函数降到约 40 行，每个阶段独立可读、可改。
 - **兼容性**：`collect_service` 保留 `RawPost` / `IngestStats` / `build_rows` / `ingest_batch` / `index_terms` / `_source_weight` / `DEFAULT_FIELD_MAP` / `MAX_TITLE` 等符号的再导出，`api/v1/collect.py`、`search_service`、`post_service`、`adapters/base.py`、`scripts/` 的既有导入路径**零改动**。
 - **验证**：`compileall` = 0、导入图校验通过、`pytest -q` **80 passed / 1 skipped**。
-- **剩余**：其他模块仍有 9 个 >80 行的函数（`QUA-002`~`QUA-011`），按「拆一个 → 跑一次全量」继续，`backend/scripts/*` 的一次性脚本可跳过。
+- **剩余**：其他模块仍有 5 个 >80 行的函数（`dispatch_service.review`、`keyword_service.recommend_negative_words`、`propagation_service` ×2、2 个脚本），按「拆一个 → 跑一次全量」继续；`backend/scripts/*` 的一次性脚本可跳过。
 
 ## 六、依赖与结构健康度
 
@@ -261,7 +263,9 @@
 - [x] `ingest_batch` 超长函数拆分（原 `QUA-006`）：拆为 `_select_candidates` / `_write_candidate` / `_bump_counters`
 - [x] 接入 `ruff` 静态检查（首跑 46 项 → 0 项）
 - [x] `post_service.get_post_detail` 拆分（100 行 → 4 个函数，`QUA-008` 消除）
-- [ ] 剩余 9 个 >80 行函数（`QUA-002`~`QUA-011`）逐条处理——「拆一个 → 跑一次全量」
+- [x] 拆 `matcher.match`（113 行）/ `analysis_service.analyze`（86 行）/ `alert_service.trigger`（97 行）/ `cluster_service.run_clustering`（129 行）
+- [ ] 剩余 5 个超长函数（`dispatch_service.review`、`keyword_service.recommend_negative_words`、`propagation_service` ×2、2 个脚本）
+- [ ] `alert_service.py` 抽 `alert_notify.py`（通知发送器 + `dispatch_notifications`）
 
 ### 🥉 锦上添花（P3）
 
@@ -341,6 +345,17 @@
 | 4 | `post_service.get_post_detail`（100 行）拆为 `_detail_orders` / `_detail_alerts` / `_detail_cluster` + 25 行编排函数 | `app/services/post_service.py` | `pytest` 全绿；复扫 `post_service` 超长函数消失（10 → 9） |
 | 5 | README 同步：用例数 74 → 80、删除已失效的「数据依赖提醒」、补 `ruff` 命令与新配置项 `INGEST_LLM_MAX_PER_TASK` | `README.md` | 文档与实测一致 |
 
+### 第 8 批：核心链路超长函数拆分
+
+| # | 处理项 | 拆分方式 | 验证 |
+|---|---|---|---|
+| 1 | `matcher.match`（113 行） | `_TextContext`（分词/断句一次算，带 `sentence_of`）+ `_match_subject`（单主体聚合打分）+ `_accept_hit`（否定/复合词/窗口/疑问句/白名单判定），`match` 降到 22 行 | `test_matcher.py`(9) + `test_scoring.py`(14) + 端到端全绿 |
+| 2 | `analysis_service.analyze`（86 行） | `_rule_final` / `_llm_final`（含 `rule` / `rule-fallback` / 真实模型名三态说明）/ `_fallback_suggestion` / `_upsert_row`，`analyze` 降到 28 行 | 全量 `pytest` 全绿 |
+| 3 | `alert_service.trigger`（97 行） | `_latest_alert`（行锁查询）/ `_silence_blocked`（EDGE-013 补发判定）/ `_create_alert`（EDGE-012 唯一索引兜底），`trigger` 降到 60 行 | 预警 / 误报撤回用例通过 |
+| 4 | `cluster_service.run_clustering`（129 行） | `_load_corpus`（样本 + 不足校验）/ `_corpus_texts` / `_persist_clusters` / `_create_cluster` / `_mark_failed`，编排降到 55 行 | `test_cluster_task` 通过 |
+
+**复扫**：长函数 10 → **5**；`--diff` 相对修复前基线 resolved **12** / new 5 / worsened **0**。新增的 `alert_service.py` 833 行已写入四章待办（建议抽 `alert_notify.py`）。
+
 ### 复扫复测结论
 
 | 指标 | 结果 |
@@ -353,6 +368,7 @@
 | 第 5 批回归 | `pytest -q` = **80 passed / 1 skipped**；`test_generate_and_list_posts` 115.65s → **14.21s**；`test_import_negative_only` 3.42~4.11s 通过；`test_cluster_task` 6.84s 通过 |
 | 第 6 批回归 | 拆分后 `pytest -q` = **80 passed / 1 skipped**，造数 13.95s、聚类 9.98s；`--diff` resolved **6** / worsened **0** |
 | 第 7 批复测 | `ruff check` = **All checks passed**、`compileall` = 0、`pytest -q` = **80 passed / 1 skipped**；复扫超长函数 10 → **9** |
+| 第 8 批复测 | `ruff check` = All checks passed、`pytest -q` = **80 passed / 1 skipped**（每拆完一个函数即跑一次全量）；超长函数 9 → **5** |
 | 后端端到端 | ⚠️ 未执行（MySQL 停机 + 无启动权限），已在 2.3 登记为待复测 |
 | 是否整批回滚 | 否——目标项已 resolved、无恶化，剩余检查项阻塞原因为环境 |
 
