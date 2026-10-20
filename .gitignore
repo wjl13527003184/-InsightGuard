@@ -27,6 +27,10 @@ npm-debug.log*
 # 项目检查中间产物（可重新生成；报告本身 project-check-report.md 仍需入库）
 .project-check/
 
+# 虚拟鼠标审计中间产物（截图/浏览器 profile/日志体量大，可重新生成；
+# 报告本身 virtual-mouse-audit-report.md 仍需入库）
+.virtual-mouse-audit/
+
 # IDE / OS
 .idea/
 .vscode/
