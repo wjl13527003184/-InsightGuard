@@ -44,6 +44,7 @@ from app.services.ingest_pipeline import (  # noqa: F401  兼容旧导入路径�
     ingest_batch,
 )
 from app.services.matcher import get_matcher, invalidate_matcher
+from app.services.task_error import describe_task_error
 
 logger = get_logger(__name__)
 
@@ -331,7 +332,7 @@ def run_import_task(task_id: int, posts: list[RawPost], sense_level: int | None 
             task = db.get(CollectTask, task_id)
             if task is not None:
                 task.status = "failed"
-                task.error_msg = str(exc)[:500]
+                task.error_msg = describe_task_error(exc, kind="数据导入")
                 task.finished_at = now()
                 db.commit()
             logger.exception("导入任务失败", extra={"taskId": task_id})
@@ -563,7 +564,7 @@ def run_generate_task(task_id: int) -> None:
             task = db.get(CollectTask, task_id)
             if task is not None:
                 task.status = "failed"
-                task.error_msg = str(exc)[:500]
+                task.error_msg = describe_task_error(exc, kind="模拟造数")
                 task.finished_at = now()
                 db.commit()
             logger.exception("模拟造数失败", extra={"taskId": task_id})

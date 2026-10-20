@@ -24,6 +24,7 @@ from app.models.post import YuqingAnalysis, YuqingPost
 from app.models.task import ReportTask
 from app.services import alert_service, cluster_service, config_service, stats
 from app.services.dashboard_service import distribution, kpi, trend
+from app.services.task_error import describe_task_error
 
 logger = get_logger(__name__)
 
@@ -169,7 +170,7 @@ def run_report(task_id: int) -> None:
             task = db.get(ReportTask, task_id)
             if task is not None:
                 task.status = "failed"
-                task.error_msg = str(exc)[:500]
+                task.error_msg = describe_task_error(exc, kind="报表生成")
                 task.finished_at = now()
                 db.commit()
             logger.exception("报表生成失败", extra={"taskId": task_id})

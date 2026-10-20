@@ -10,7 +10,50 @@
     <title>舆情分析后台平台</title>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <!--
+        首屏占位（SUG-003）：Vue 挂载前先渲染加载态，避免冷启动/弱网时整屏纯白。
+        Vue 3 mount 时会清空容器内容，此处无需额外移除逻辑；样式内联以免依赖未加载的 CSS 包。
+      -->
+      <div
+        style="
+          position: fixed;
+          inset: 0;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 14px;
+          font: 14px/1.5 -apple-system, 'Microsoft YaHei', sans-serif;
+          color: #909399;
+          background: #f5f7fa;
+        "
+      >
+        <div
+          style="
+            width: 32px;
+            height: 32px;
+            border: 3px solid #dcdfe6;
+            border-top-color: #2b6cb0;
+            border-radius: 50%;
+            animation: app-boot-spin 0.9s linear infinite;
+          "
+        ></div>
+        <div>正在加载舆情分析平台…</div>
+        <style>
+          @keyframes app-boot-spin {
+            to {
+              transform: rotate(360deg);
+            }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            #app > div > div:first-child {
+              animation: none;
+            }
+          }
+        </style>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

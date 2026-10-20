@@ -32,7 +32,14 @@
           <el-tag size="small" type="info" effect="plain" class="ml8">
             分析模型：{{ modelVersionLabel(detail.modelVersion) }}
           </el-tag>
-          <el-link v-if="detail.url" type="primary" :href="detail.url" target="_blank" class="ml8">原文链接</el-link>
+          <!-- 用原生 a 而非 el-link：el-link 只透传 href/target，rel 会被丢弃（无法加 noopener） -->
+          <a
+            v-if="detail.url"
+            :href="detail.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="ml8 source-link"
+          >原文链接</a>
         </el-descriptions-item>
       </el-descriptions>
 
@@ -451,6 +458,15 @@ watch(
 <style scoped>
 .detail-wrap > * + * {
   margin-top: 12px;
+}
+
+.source-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+
+.source-link:hover {
+  text-decoration: underline;
 }
 
 .content-text {

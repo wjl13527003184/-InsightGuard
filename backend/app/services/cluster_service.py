@@ -23,6 +23,7 @@ from app.models.post import YuqingAnalysis, YuqingCluster, YuqingPost
 from app.models.task import AnalysisTask
 from app.services import config_service, llm, stats
 from app.services.matcher import segment
+from app.services.task_error import describe_task_error
 
 logger = get_logger(__name__)
 
@@ -544,7 +545,7 @@ def run_embedding_task(task_id: int) -> None:
             task = db.get(AnalysisTask, task_id)
             if task is not None:
                 task.status = "failed"
-                task.error_msg = str(exc)[:500]
+                task.error_msg = describe_task_error(exc, kind="向量化")
                 task.finished_at = now()
                 db.commit()
             logger.exception("向量化任务失败", extra={"taskId": task_id})

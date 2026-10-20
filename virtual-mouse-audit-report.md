@@ -45,6 +45,8 @@
 
 **结论：主链路可执行、无阻塞缺陷。** 自动扫描报出的 5 条「阻塞」经证据复核全部为首屏扫描时机导致的误报；真正值得处理的是**报表中心任务列表的历史失败记录把原始异常暴露给用户**，以及若干可访问性/文案细节。
 
+> 第二次复核（第十四节 R1）进一步把 GEN-001 与 SUG-001 判定为误报、确认 SEV-001 为历史数据问题，真问题最终收敛为 **4 条**，并已全部修复。
+
 ### 2.1 主链路 E2E 冒烟（独立 CDP 采集）
 
 | 页面 | 路由 | 渲染文本长度 | 标题 | 结论 |
@@ -224,7 +226,7 @@
 1. **审计 CLI 存在导航超时单位缺陷**：`lib_browser.Page.navigate()` 把毫秒值（25000）传给以**秒**为单位的 `wait_event()`，等价于等待约 6.9 小时。对 hash 路由 SPA（本项目的 `createWebHashHistory`）而言，`Page.navigate` 到同一文档不会触发 `loadEventFired`，导致审计长时间卡死。
    - 处理方式：在**审计侧**新增包装脚本 `.virtual-mouse-audit/tools/shim_audit.py` 修正超时单位（6s 封顶 + 同文档导航视为完成），**未修改被审计项目任何代码**。
 2. **控制台/网络证据缺失**：该 CLI 版本未产出 `console.jsonl` / `network.jsonl`（仅 `report.md` 中声明「0 报错」）。为避免「无数据即无问题」的假结论，另行用 CDP `SessionRecorder` 采集了 6 条路由的完整控制台/异常/网络事件（见 2.1）。
-3. **只读模式的代价**：190 项破坏性操作（删除/派单/生成/导出/退出登录等）被安全策略跳过，因此「点击后是否出错」只能覆盖查询与导航类交互；对应风险已转入第九节人工确认清单。
+3. **只读模式的代价与一次漏网**：190 项破坏性操作（删除/派单/生成/导出/退出登录等）被安全策略跳过；但**「重跑」按钮未被跳过规则覆盖**——报表页 click/boundary 阶段共触发 10 次 `POST /api/v1/reports/{id}/retry`（192~201 号任务，均已重新生成成功）。这是本轮审计对数据的唯一副作用，详见第十四节 AUD-001。
 4. **单角色覆盖**：本轮仅验证 `admin`。`analyst` / `operator` / `viewer` 三种角色的菜单裁剪与越权拦截未覆盖。
 
 ---
@@ -304,4 +306,54 @@
 | — | **不要**按 LAY-001 / LAY-003 / FUN-001 / BND-001 的原始结论改代码 | 166 条误报已在第七节逐类证伪 |
 | — | 补齐多角色（analyst/operator/viewer）与破坏性操作（沙箱）两轮审计 | 本轮只读 + 单角色，覆盖存在缺口 |
 
-> 本报告只做验证与取证，**未修改项目任何代码与数据**。修复建议需另起任务并遵循项目修复批次纪律（改后跑 `ruff` + `pytest` + `vue-tsc` + `build` 回归）。
+> 审计阶段（第一至十三节）只做验证与取证、未改动项目代码；第十四节记录的代码修复为审计后的独立批次，已按项目纪律跑完 `ruff` + `pytest` + `vue-tsc` + `build` 回归。
+
+---
+
+## 十四、复核修订与修复记录（R1，2026-10-20）
+
+### 14.1 复核修订（对前十三节的更正）
+
+| 编号 | 原结论 | 修订后结论 | 依据 |
+|---|---|---|---|
+| GEN-001 | 失败原因列超长文本无截断 | ❌ **误报**：列模板已声明 `show-overflow-tooltip`，实测单元格 `text-overflow: ellipsis; white-space: nowrap` | `verify_fix.json.error_cell` |
+| SUG-001 | 报表表单 3 个输入框无可访问名称 | ❌ **误报**：命中的是 Element Plus `el-select` 内部输入框 `.el-select__input`，不是用户填写字段；外层 select 自身带 placeholder | `tools/probe_inputs.py` 输出的祖先链 |
+| SEV-001 | 报表任务全部失败 | 🟡 **部分修订**：新任务可正常生成（审计期间 10 次重跑全部 `success`，产出 13.0 KB PDF）；120 条失败记录是 2026-10-12 的历史数据 | `report_task` 表 192~201 状态 |
+
+修订后真实问题由 5 条收敛为：**SEV-001（已修）、GEN-002（已修）、SUG-002（已修）、SUG-003（已修）** + SUG-004（待人工确认）。
+
+### 14.2 修复清单
+
+| 编号 | 改动内容 | 涉及文件 | 验证方式 |
+|---|---|---|---|
+| SEV-001 | 新增 `describe_task_error()`：失败原因只落「业务文案 + 错误码（+ traceId）」，原始异常仅进日志 | 新增 `app/services/task_error.py`；改用点：`report_service.py`、`cluster_service.py`、`collect_service.py`（共 4 处） | 新增 `tests/test_task_error.py`（6 例，含"不得出现原始异常片段"断言） |
+| GEN-002 | `--minutes` 负数直接报错；`0` 值的文案改为「任务长时间未完成（可能因进程重启中断）」 | `scripts/fix_stuck_tasks.py` | ruff |
+| SUG-002 | 原文链接改用原生 `<a ... rel="noopener noreferrer">`（实测 el-link 只透传 href/target，rel 会被丢弃） | `components/PostDetailDrawer.vue` | 浏览器实测 `rel="noopener noreferrer"` 生效 |
+| SUG-003 | 首屏骨架屏（内联样式 + 旋转动画，Vue 挂载时自动清除） | `frontend/index.html` | 服务端 HTML 含占位；挂载后 `正在加载舆情分析平台` 消失 |
+| TEST-001 | 连业务库跑测试时打印显式提示 | `backend/tests/conftest.py` | pytest 输出 |
+
+回归结果：`ruff` All checks passed；`compileall` 通过；`pytest` **85 passed / 1 skipped**（exit 0）；`vue-tsc --noEmit` exit 0；`vite build` 7.5s exit 0；报表页与详情抽屉 0 控制台报错、0 异常。
+
+### 14.3 新增风险
+
+#### TEST-001 测试直连业务库，用例会写入真实数据（P2）
+
+- **现象**：`backend/tests` 使用 `settings` 指向的 `yuqingfenxi` 业务库；每跑一次全量用例会新增 2 条报表任务（weekly/csv + daily/pdf），并在 `backend/storage/reports/` 生成真实文件。本轮观察到 209~216 号共 8 条测试产物。
+- **影响**：演示数据被测试污染、报表文件堆积；「跑一遍测试」并非零副作用。
+- **建议**：独立测试库（`DB_NAME=yuqingfenxi_test`）或事务回滚夹具；本轮只加提示，未改测试架构。
+- **证据**：`report_task` 209~216 + `backend/storage/reports/weekly_20261020*.csv`。
+
+#### AUD-001 审计自身副作用（P3，已披露）
+
+- 「重跑」不在只读跳过规则内，报表页 click/boundary 阶段触发 10 次 `POST /reports/{id}/retry`（192~201），10 条任务已重新生成且均为 `success`。
+- **处置**：如需还原演示数据，可删除这批任务及其文件；审计侧已把「重跑」写入 `destructivePatterns`，避免后续审计复发。
+- 附带暴露一个产品问题：**「重跑」无二次确认、无频率限制，连点即多次重新生成**，建议与 BND-014 一并处理。
+
+### 14.4 更新后的优先级
+
+| 优先级 | 动作 | 状态 |
+|---|---|---|
+| P1 | 报表/导入/分析任务错误信息业务化 | ✅ 已完成 |
+| P2 | 测试库隔离（TEST-001） | ⬜ 待排期（本轮仅加提示） |
+| P2 | 「重跑」二次确认或频率限制 | ⬜ 待排期 |
+| P3 | `--minutes` 文案、`rel=noopener`、首屏骨架屏 | ✅ 已完成 |

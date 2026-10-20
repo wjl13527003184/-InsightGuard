@@ -26,6 +26,14 @@ from app.main import app  # noqa: E402
 # 与 scripts/init_db.py 共用同一处配置定义，避免口令在源码中多处重复
 DEFAULT_PASSWORD = settings.DEMO_SEED_PASSWORD
 
+# 用例直接跑在 app 配置的库上（未启用独立测试库），会真实写入报表任务与报表文件。
+# 这里显式提示，避免把「跑一遍测试」误当成零副作用操作（见审计报告 TEST-001）。
+if "test" not in (settings.DB_NAME or "").lower():  # pragma: no cover - 仅提示，不参与断言
+    print(
+        f"[pytest] 注意：当前连接业务库 {settings.DB_NAME!r}，用例会写入真实数据"
+        "（报表任务、报表文件、舆情记录等）"
+    )
+
 
 @pytest.fixture(scope="session")
 def client() -> TestClient:
