@@ -357,6 +357,27 @@ def run_import_task(task_id: int, posts: list[RawPost], sense_level: int | None 
             raise
 
 
+def _filter_stale_posts(posts: list[RawPost]) -> tuple[list[RawPost], int]:
+    """按 COLLECT_MAX_AGE_DAYS 过滤过期采集结果。
+
+    搜索入口会混入多年前旧帖（实测百度搜出 2022 年微博、微博综合排序返回 2013 年内容），
+    旧帖入库会让「今日新增/趋势」被历史内容污染，也会把早已平息的争议重新推成预警。
+    只作用于采集适配器；导入数据的真实历史时间照常保留。
+    """
+    limit = int(settings.COLLECT_MAX_AGE_DAYS)
+    if limit <= 0:
+        return posts, 0
+    threshold = now() - timedelta(days=limit)
+    kept: list[RawPost] = []
+    skipped = 0
+    for post in posts:
+        if post.publish_time is not None and post.publish_time < threshold:
+            skipped += 1
+            continue
+        kept.append(post)
+    return kept, skipped
+
+
 def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     """触发一次采集适配器抓取并入库（真实抓取见 app.services.adapters）。"""
     adapter = _ADAPTERS.get(adapter_code)
@@ -368,11 +389,19 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         }
     posts = list(adapter.fetch(params or {}))
     cookie_expired = bool(getattr(adapter, "cookie_expired", False))
+    fetched_raw = len(posts)
+    posts, skipped_stale = _filter_stale_posts(posts)
+    if skipped_stale:
+        logger.info(
+            "采集结果按新鲜度过滤",
+            extra={"adapter": adapter_code, "fetchedRaw": fetched_raw, "skippedStale": skipped_stale},
+        )
     if not posts:
         return {
             "code": adapter_code,
             "started": True,
             "fetched": 0,
+            "skippedStale": skipped_stale,
             "cookieExpired": cookie_expired,
         }
 
@@ -398,6 +427,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         "unmatched": stats.unmatched,
         "duplicated": stats.duplicated,
         "alerts": stats.alerts,
+        "skippedStale": skipped_stale,
         "cookieExpired": cookie_expired,
     }
 

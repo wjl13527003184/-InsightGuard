@@ -32,8 +32,13 @@ MOBILE_UA = (
 _RE_LINK = re.compile(r'<h3[^>]*>.*?<a[^>]+href="(http[^"]+)"[^>]*>(.*?)</a>.*?</h3>', re.S)
 # PC 端结果块 c-author 里的「来源 + 时间」文本
 _RE_AUTHOR = re.compile(r'<p class="c-author[^"]*">(.*?)</p>', re.S)
-# 相对时间或绝对日期
-_RE_TIME = re.compile(r"(\d+\s*(?:分钟|小时|天)前|\d{4}[-年]\d{1,2}[-月]\d{1,2}日? \d{1,2}:\d{2})")
+# 相对时间或绝对日期；百度对旧结果常只给「2026年10月15日」（无时分），
+# 此前要求必须带 HH:MM 会漏解析，导致发布时间回落到采集时间（v1.15 修复）
+_RE_TIME = re.compile(
+    r"(\d+\s*(?:分钟|小时|天)前"
+    r"|\d{4}[-年]\d{1,2}[-月]\d{1,2}日?(?:\s*\d{1,2}:\d{2})?"
+    r"|\d{1,2}月\d{1,2}日(?:\s*\d{1,2}:\d{2})?)"
+)
 
 # 结果真实来源归一（v1.8）：百度只是搜索入口，结果实际来自各平台，
 # 按链接域名把 platform_code 归一到 yuqing_source 字典，避免「都显示百度」。
@@ -72,7 +77,7 @@ def platform_of(url: str | None) -> str:
 
 
 def _parse_relative(text: str) -> datetime | None:
-    """解析「x小时前」等相对时间与「2026年10月15日 12:30」绝对时间。"""
+    """解析「x小时前」等相对时间与「2026年10月15日[ 12:30]」绝对时间。"""
     text = text.strip()
     match = re.match(r"(\d+)\s*(分钟|小时|天)前", text)
     if match:
@@ -83,11 +88,29 @@ def _parse_relative(text: str) -> datetime | None:
         value = int(match.group(1))
         unit = {"分钟": 60, "小时": 3600, "天": 86400}[match.group(2)]
         return now() - timedelta(seconds=value * unit)
-    for fmt in ("%Y年%m月%d日 %H:%M", "%Y-%m-%d %H:%M", "%Y年%m月%d日"):
+    for fmt in (
+        "%Y年%m月%d日 %H:%M",
+        "%Y-%m-%d %H:%M",
+        "%Y年%m月%d日",
+        "%Y-%m-%d",
+    ):
         try:
             return datetime.strptime(text, fmt)
         except ValueError:
             continue
+    # 只给「10月15日」时按当年补全，晚于当前日期则回退一年（与微博口径一致）
+    match = re.fullmatch(r"(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2}):(\d{2}))?", text)
+    if match:
+        from datetime import timedelta
+
+        from app.core.timeutil import now
+
+        current = now()
+        candidate = datetime(
+            current.year, int(match.group(1)), int(match.group(2)),
+            int(match.group(3) or 0), int(match.group(4) or 0),
+        )
+        return candidate - timedelta(days=365) if candidate > current else candidate
     return None
 
 

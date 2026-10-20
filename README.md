@@ -238,6 +238,7 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 | `TASK_WORKERS` | 4 | 后台线程池工作线程数 |
 | `INGEST_LLM_MAX_PER_TASK` | 5 | 单次导入/造数/采集任务最多调用 LLM 复核的条数，其余走规则打分；调大提升 AI 覆盖率但任务耗时按约 3s/条线性增长 |
 | `COLLECT_KEYWORD` / `COLLECT_PROBE_WORDS` / `COLLECT_MAX_PAGES` / `COLLECT_MAX_QUERIES` | 广东白云学院 / 12 个负面词 / 2 / 4 | 采集主体词、负面探测词、翻页上限、单轮查询组合上限（组合数 × 页数 = 请求数，风控站点建议 3~4） |
+| `COLLECT_MAX_AGE_DAYS` | 180 | 只收录最近 N 天的采集结果（0 = 不限制）。搜索入口会混入多年前旧帖，入库会污染趋势并把旧争议重新推成预警；仅作用于采集适配器，导入数据不受影响 |
 | `BILIBILI_COOKIE` / `BAIDU_COOKIE` / `WEIBO_COOKIE` | 空 | 各平台浏览器登录后的完整 Cookie，只写 `backend/.env`；微博为必需项，未配置则只告警返回空 |
 | `WEIBO_REQUEST_INTERVAL_SECONDS` / `WEIBO_MAX_AGE_DAYS` | 5 / 180 | 微博请求间隔与只收录最近 N 天内容（0 = 不限制；综合排序会返回十几年前旧帖） |
 
@@ -247,6 +248,7 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 
 - 不实现真实全网爬虫与反爬突破，采集适配器仅覆盖「公开搜索结果」的低频抓取；小红书/抖音为占位登记（网页端数据依赖 `x-s` / `__ac_signature` 签名，属反爬突破）。B站未登录时受风控、贴吧当前网络不可达、百度高频请求间歇性触发安全验证、微博登录态高频搜索会限流，均为优雅降级（告警 + 返回空结果）。
 - 微博登录态 Cookie 有有效期（当前约 2026-11 中旬到期），过期后适配器 `last_status` 转 `failed` 并在日志/前端提示更新 `WEIBO_COOKIE`；建议使用独立的采集小号，低频（单轮 ≤ 4 个查询、间隔 5s）运行。
+- 搜索入口普遍会混入旧帖：百度能搜出 2022 年的微博、微博综合排序能返回 2013 年内容。现按 `COLLECT_MAX_AGE_DAYS`（默认 180 天）在入库前统一过滤，微博适配器另对「发布时间解析失败」的卡片直接跳过，**不会再用采集时间冒充发布时间**；因此「抓取数」可能大于「入库数」，`skippedStale` / `skippedNoTime` 会在日志中给出明细。
 - 不接入真实短信与电话外呼网关：模拟发送同样落库并标记 `isSimulated`，SMTP 配置后邮件可真实发送。
 - 不做多租户与组织隔离，不做移动原生 App（仅响应式 Web，断点 1440/1024/768/375）。
 - 语义检索默认使用零依赖哈希向量兜底；安装 `sentence-transformers` 并置 `EMBEDDING_PROBE_BGE=true` 后切换为 `bge-small-zh` 真语义模型。

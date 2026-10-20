@@ -232,6 +232,7 @@ class WeiboAdapter(BaseAdapter):
         posts: list = []
         seen: set[str] = set()
         skipped_old = 0
+        skipped_no_time = 0
 
         for keyword in queries:
             if self.cookie_expired:
@@ -252,6 +253,11 @@ class WeiboAdapter(BaseAdapter):
                     if card["url"] in seen:
                         continue
                     seen.add(card["url"])
+                    # 发布时间解析失败时直接跳过：入库层会用采集时间兜底，
+                    # 会让详情页「发布时间」等于「入库时间」，趋势与预警口径也被污染。
+                    if card["publish_time"] is None:
+                        skipped_no_time += 1
+                        continue
                     if self._is_stale(card["publish_time"]):
                         skipped_old += 1
                         continue
@@ -268,6 +274,12 @@ class WeiboAdapter(BaseAdapter):
                     self.polite_sleep()
             self.polite_sleep()
 
+        if skipped_no_time:
+            self.warn(
+                "部分微博卡片的发布时间无法解析，已跳过（不入库）；"
+                "若数量持续增长说明页面结构变化，需要补充时间格式",
+                skipped=skipped_no_time,
+            )
         logger.info(
             "微博抓取完成",
             extra={
@@ -275,6 +287,7 @@ class WeiboAdapter(BaseAdapter):
                 "queries": len(queries),
                 "fetched": len(posts),
                 "skippedOld": skipped_old,
+                "skippedNoTime": skipped_no_time,
                 "cookieExpired": self.cookie_expired,
             },
         )
