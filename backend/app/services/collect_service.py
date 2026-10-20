@@ -180,7 +180,14 @@ def run_adapter_task(code: str) -> dict[str, Any]:
         db.commit()
     try:
         result = submit_adapter_fetch(code)
-        status = "success" if result.get("started") else "skipped"
+        if result.get("cookieExpired"):
+            # 凭据失效属可修复的配置问题：标 failed 让前端红标提示更新 Cookie，
+            # 否则会显示「success 但 0 条」，把可诊断问题伪装成正常空结果。
+            status = "failed"
+        elif result.get("started"):
+            status = "success"
+        else:
+            status = "skipped"
     except Exception as exc:  # noqa: BLE001 - 调度执行失败必须留痕且不能拖垮调度器
         logger.exception("适配器定时采集失败", extra={"adapter": code})
         with session_scope() as db:
@@ -340,17 +347,23 @@ def run_import_task(task_id: int, posts: list[RawPost], sense_level: int | None 
 
 
 def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-    """触发采集适配器（本期仅返回占位说明，不做真实抓取）。"""
+    """触发一次采集适配器抓取并入库（真实抓取见 app.services.adapters）。"""
     adapter = _ADAPTERS.get(adapter_code)
     if adapter is None:
         return {
             "code": adapter_code,
             "started": False,
-            "message": "该适配器仅登记占位，本期不实现真实抓取（见规约非目标）",
+            "message": "该适配器尚未实现真实抓取，仅登记占位",
         }
     posts = list(adapter.fetch(params or {}))
+    cookie_expired = bool(getattr(adapter, "cookie_expired", False))
     if not posts:
-        return {"code": adapter_code, "started": True, "fetched": 0}
+        return {
+            "code": adapter_code,
+            "started": True,
+            "fetched": 0,
+            "cookieExpired": cookie_expired,
+        }
 
     with session_scope() as db:
         task = CollectTask(type="adapter", total=len(posts), status="running", started_at=now())
@@ -374,6 +387,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         "unmatched": stats.unmatched,
         "duplicated": stats.duplicated,
         "alerts": stats.alerts,
+        "cookieExpired": cookie_expired,
     }
 
 

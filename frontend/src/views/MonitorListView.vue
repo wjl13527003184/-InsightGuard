@@ -299,7 +299,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="yq-muted mt10">「未注册」的适配器为占位（微博/小红书等本期未实现真实抓取），不可启停与触发。</div>
+      <div class="yq-muted mt10">「未注册」的适配器为占位（小红书/抖音等尚未实现真实抓取），不可启停与触发。</div>
     </el-dialog>
 
     <!-- 批量派单 -->
@@ -426,7 +426,11 @@ async function runAdapterNow(row: Record<string, any>) {
     if (result.started) {
       const ingested = Number(result.ingested ?? 0)
       const unmatched = Number(result.unmatched ?? 0)
-      if (ingested > 0) {
+      if (result.cookieExpired) {
+        ElMessage.error(
+          `「${row.name}」登录凭据已失效，请在 backend/.env 更新 WEIBO_COOKIE 后重试`
+        )
+      } else if (ingested > 0) {
         ElMessage.success(
           `「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，入库 ${ingested} 条` +
           (result.alerts ? `，触发预警 ${result.alerts} 条` : '')

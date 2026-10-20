@@ -122,14 +122,14 @@ def download_errors(
     )
 
 
-@router.get("/collect/adapters", summary="采集适配器清单（本期为占位）")
+@router.get("/collect/adapters", summary="采集适配器清单（含注册状态与上次运行结果）")
 def list_adapters(
     _: Annotated[CurrentUser, Depends(require_permission("collect:task", "system:config"))],
 ) -> dict:
     return ok(collect_service.list_adapters())
 
 
-@router.post("/collect/adapters/{code}/run", summary="触发采集适配器（占位实现）")
+@router.post("/collect/adapters/{code}/run", summary="触发一次采集适配器抓取并入库")
 def run_adapter(
     code: str,
     request: Request,

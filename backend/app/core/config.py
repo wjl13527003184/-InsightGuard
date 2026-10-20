@@ -96,6 +96,21 @@ class Settings(BaseSettings):
     BILIBILI_COOKIE: str = ""
     BAIDU_COOKIE: str = ""
 
+    # 每轮采集最多展开多少个「主体词 + 负面探测词」组合（v1.12）。
+    # probe_queries 默认展开为 1 + len(COLLECT_PROBE_WORDS)，乘页数后请求量会被放大
+    # （13 个探测词 × 2 页 = 26 次），登录态或风控站点极易被限流，故统一封顶。
+    COLLECT_MAX_QUERIES: int = 4
+
+    # ---------- 微博适配器（v1.12 增量）----------
+    # 登录态 Cookie：从浏览器登录 weibo.com 后复制完整 Cookie 串，仅存 backend/.env。
+    # 未配置时微博适配器不发起请求，只告警返回空（显式失败，不静默降级为游客态）。
+    WEIBO_COOKIE: str = ""
+    # 微博搜索接口为移动端容器接口，需移动 UA + Referer；间隔单独放宽到 5s
+    WEIBO_REQUEST_INTERVAL_SECONDS: float = 5.0
+    # 只收录最近 N 天的微博：微博综合排序会返回十几年前的旧帖（实测有 2013 年内容），
+    # 直接入库会让预警与趋势分析被历史噪音污染；0 表示不限制。
+    WEIBO_MAX_AGE_DAYS: int = 180
+
     # ---------- LLM（DeepSeek）----------
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"

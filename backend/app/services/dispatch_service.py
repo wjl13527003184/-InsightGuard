@@ -35,11 +35,21 @@ STATUS_NAMES = {
 
 
 def _gen_order_no(db: Session) -> str:
+    """生成当日派单号：取当日已有最大序号 +1。
+
+    不能用 `count + 1`：一旦当日有工单被删除（或批量派单中途失败回滚），
+    计数会回退到已占用的序号，触发 `dispatch_order.order_no` 唯一索引冲突。
+    """
     prefix = now().strftime("DP%Y%m%d")
-    count = db.execute(
-        select(func.count()).select_from(DispatchOrder).where(DispatchOrder.order_no.like(f"{prefix}%"))
-    ).scalar_one()
-    return f"{prefix}{int(count) + 1:04d}"
+    last = db.execute(
+        select(DispatchOrder.order_no)
+        .where(DispatchOrder.order_no.like(f"{prefix}%"))
+        .order_by(DispatchOrder.order_no.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    suffix = last[len(prefix):] if last else ""
+    seq = int(suffix) + 1 if suffix.isdigit() else 1
+    return f"{prefix}{seq:04d}"
 
 
 def _add_timeline(

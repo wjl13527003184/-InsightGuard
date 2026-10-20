@@ -108,7 +108,7 @@ yuqingfenxi-demo/
 │   │   ├── db/            # 引擎与会话、声明基类与通用字段
 │   │   ├── models/        # 33 张业务表 + 2 张关联表：系统/关键词/舆情/预警派单/任务统计
 │   │   ├── services/      # 25 个服务：匹配、打分、分析、采集、预警、派单、聚类、传播、看板、报表、检索、AI、审计…
-│   │   │   └── adapters/  # 采集适配器：base + baidu_news / bilibili / tieba（公开搜索结果，优雅降级）
+│   │   │   └── adapters/  # 采集适配器：base + baidu_news / bilibili / tieba / weibo（公开搜索结果，优雅降级）
 │   │   ├── api/v1/        # 12 个路由模块（前缀 /api/v1，统一响应体）+ router.py 聚合器
 │   │   ├── tasks/         # 线程池（executor）与定时任务调度（scheduler）
 │   │   └── main.py        # 应用入口：统一异常、traceId、静态资源托管
@@ -157,7 +157,7 @@ yuqingfenxi-demo/
 - **风险分与等级唯一口径（规约附录 12.3）**：`0-49 轻微抱怨（不预警，仅入库/看板）/ 50-69 明显投诉（低档）/ 70-89 明显投诉（中档）/ 90-100 重大危机（高档）`。
 - **分级预警**：区间左闭右开、最高档闭区间；同事件 30 分钟静默期（唯一索引原子去重），静默期内等级升高允许补发一次；值班表轮询 + 无人值班兜底接警。
 - **AI 降级**：未配置 `DEEPSEEK_API_KEY`、超时、限流、熔断或返回非法 JSON 时，自动回落规则打分并标注 `model_version=rule-fallback`，不阻塞入库；LLM 判定「非负面」时强制压至观察级（≤20 分，低于预警线），从机制上保证非负面不预警。
-- **真实采集适配器**：B站 / 贴吧 / 百度资讯按「公开搜索结果」低频抓取（可翻页、可配频率与 Cookie），抓取失败优雅降级不阻塞主链路；微博/小红书仍为占位。定时自动采集可启停，调度器每 5 分钟巡检到期适配器。
+- **真实采集适配器**：B站 / 贴吧 / 百度资讯 / 微博按「公开搜索结果」低频抓取（可翻页、可配频率与 Cookie），抓取失败优雅降级不阻塞主链路；微博使用登录态 Cookie 抓取登录后公开可见的搜索结果，**Cookie 失效时任务标记 `failed` 并告警**（不会伪装成「成功但 0 条」）。小红书/抖音仍为占位（其网页数据需 `x-s` / `__ac_signature` 签名，属反爬突破，不在本期范围）。定时自动采集可启停，调度器每 5 分钟巡检到期适配器。
 - **异步任务**：导入、造数、聚类、向量化、报表均落任务表并支持进度查询与失败重跑；进程重启后的滞留任务可用 `python scripts/fix_stuck_tasks.py` 清理。
 
 ---
@@ -203,6 +203,8 @@ python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说
 | `make_sample_history.py` | 生成 44 行真实感历史样本 CSV |
 | `import_history.py` | 导入历史样本并输出打分/预警验证摘要 |
 | `normalize_platform_codes.py` | 归一存量 `platform_code`（中文名转编码）并同步重算指纹与预聚合，支持 `--dry-run` |
+| `seed_social_adapters.py` | 幂等登记微博适配器行、软删 `weibo_adapter` 占位行，支持 `--dry-run` |
+| `probe_weibo_cookie.py` | 探测 `WEIBO_COOKIE` 是否有效（只打印卡片数/登录墙，不输出凭据），适配器落地或排障前先跑 |
 
 ---
 
@@ -226,12 +228,16 @@ python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说
 | `DEFAULT_SILENCE_MINUTES` / `DASHBOARD_REFRESH_SECONDS` / `STAT_MATERIALIZE_MINUTES` | 30 / 30 / 5 | 预警静默期、看板轮询、统计预聚合物化周期 |
 | `TASK_WORKERS` | 4 | 后台线程池工作线程数 |
 | `INGEST_LLM_MAX_PER_TASK` | 5 | 单次导入/造数/采集任务最多调用 LLM 复核的条数，其余走规则打分；调大提升 AI 覆盖率但任务耗时按约 3s/条线性增长 |
+| `COLLECT_KEYWORD` / `COLLECT_PROBE_WORDS` / `COLLECT_MAX_PAGES` / `COLLECT_MAX_QUERIES` | 广东白云学院 / 12 个负面词 / 2 / 4 | 采集主体词、负面探测词、翻页上限、单轮查询组合上限（组合数 × 页数 = 请求数，风控站点建议 3~4） |
+| `BILIBILI_COOKIE` / `BAIDU_COOKIE` / `WEIBO_COOKIE` | 空 | 各平台浏览器登录后的完整 Cookie，只写 `backend/.env`；微博为必需项，未配置则只告警返回空 |
+| `WEIBO_REQUEST_INTERVAL_SECONDS` / `WEIBO_MAX_AGE_DAYS` | 5 / 180 | 微博请求间隔与只收录最近 N 天内容（0 = 不限制；综合排序会返回十几年前旧帖） |
 
 ---
 
 ## 7. 已知边界（本期范围外）
 
-- 不实现真实全网爬虫与反爬突破，采集适配器仅覆盖「公开搜索结果」的低频抓取；微博/小红书为占位登记。B站未登录时受风控、贴吧当前网络不可达、百度高频请求间歇性触发安全验证，均为优雅降级（告警 + 返回空结果）。
+- 不实现真实全网爬虫与反爬突破，采集适配器仅覆盖「公开搜索结果」的低频抓取；小红书/抖音为占位登记（网页端数据依赖 `x-s` / `__ac_signature` 签名，属反爬突破）。B站未登录时受风控、贴吧当前网络不可达、百度高频请求间歇性触发安全验证、微博登录态高频搜索会限流，均为优雅降级（告警 + 返回空结果）。
+- 微博登录态 Cookie 有有效期（当前约 2026-11 中旬到期），过期后适配器 `last_status` 转 `failed` 并在日志/前端提示更新 `WEIBO_COOKIE`；建议使用独立的采集小号，低频（单轮 ≤ 4 个查询、间隔 5s）运行。
 - 不接入真实短信与电话外呼网关：模拟发送同样落库并标记 `isSimulated`，SMTP 配置后邮件可真实发送。
 - 不做多租户与组织隔离，不做移动原生 App（仅响应式 Web，断点 1440/1024/768/375）。
 - 语义检索默认使用零依赖哈希向量兜底；安装 `sentence-transformers` 并置 `EMBEDDING_PROBE_BGE=true` 后切换为 `bge-small-zh` 真语义模型。

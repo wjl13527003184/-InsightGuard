@@ -1,8 +1,8 @@
 # yuqing-analysis-platform 规约（Spec）
 
-- **版本**：v1.11
+- **版本**：v1.12
 - **状态**：已生效
-- **最后更新**：2026-10-19
+- **最后更新**：2026-10-20
 - **来源**：原始需求「参考舆情监控系统-完整说明书，开发一个功能完善的舆情分析后台系统，数据库 127.0.0.1/root/123456/yuqingfenxi，包含采集接入、实时监控预警、情感分析、热点聚类、传播路径与影响力、趋势可视化、关键词与语义搜索、多维统计报表、用户权限与角色管理、操作日志与审计、系统配置与阈值、数据导出与报告生成；界面含数据看板、监控列表、分析详情、预警中心、报表中心、系统管理；响应式多终端；表结构预留扩展字段。」
 - **过程产物**：结构化提示词见 `specs/_structured-prompt-draft.md`；三轮评审建议 R-01～R-27 已全部采纳。
 
@@ -22,7 +22,7 @@
 
 **非目标（本期不做）**
 
-1. 不接入微博/小红书官方付费 API，不对微博、小红书做真实抓取（其适配器仍为占位）；不做反爬突破（签名破解、验证码识别、代理池）。B站/贴吧/百度资讯按 v1.6 增量实现「公开搜索结果」低频采集适配器，抓取失败时优雅降级不阻塞主链路。
+1. 不接入微博/小红书/抖音**官方付费 API**；**不做反爬突破**（签名破解、验证码识别、代理池、风控 SDK 逆向）。B站/贴吧/百度资讯按 v1.6 增量、微博按 v1.12 增量实现「公开可见搜索结果」低频采集适配器（微博使用登录态 Cookie 抓取登录后公开可见的搜索结果，凭据只存 `backend/.env`，失效即标记失败并告警），抓取失败时优雅降级不阻塞主链路；小红书/抖音的适配器仍为占位（实测其网页端数据需 `x-s`/`__ac_signature` 等签名，属本非目标禁止范围）。
 2. 不实现真实电话外呼与短信网关对接（短信/电话为配置项 + 本地 mock 发送 + 发送日志落库）。
 3. 不做多租户、跨组织隔离、计费与商业化能力。
 4. 不做移动原生 App（仅响应式 Web）。
@@ -54,7 +54,7 @@
 | FR-003 | 用户可以上传 Excel/CSV 导入舆情数据，系统自动探测编码（UTF-8/GBK），校验必填列并返回逐行错误明细（行号 + 列名 + 原因） | Must | 原始需求 M2 / R-21 |
 | FR-004 | 系统对导入文件设置大小与行数上限，超过阈值时返回可读提示并自动转为异步任务，用户可查询进度、成功/失败/剩余条数 | Must | 原始需求 M2 / R-10 |
 | FR-005 | 用户可以一键生成模拟舆情数据（可指定条数、时间跨度、平台分布、正负比例），用于演示与测试 | Must | 原始需求 M2 |
-| FR-006 | 系统预留可插拔采集适配器接口（`fetch() -> list[PostDTO]`）与定时调度占位，本期不实现真实抓取 | Must | 原始需求 M2 / R-20 |
+| FR-006 | 系统提供可插拔采集适配器接口（`fetch() -> list[PostDTO]`）与定时调度；已实现 bilibili / tieba / baidu_news / weibo 四类「公开搜索结果」低频采集（微博需配置登录态 Cookie，失效时任务标记 failed 并告警），小红书/抖音仍为占位登记 | Must | 原始需求 M2 / R-20；v1.12 增量 |
 | FR-007 | 用户可以新增/编辑/删除主体词与负面触发词，启用/禁用关键词，并查看每个关键词的命中数量统计 | Must | 原始需求 M3 |
 | FR-008 | 系统仅在「主体词 + 负面词」出现在同句或 30 字窗口内时触发入库；匹配采用 jieba 按词匹配而非子串匹配，并对「不/没/无/别/未」等否定前缀做 3 字内抑制，同时支持白名单 | Must | 原始需求 M3「只让负面词入库」/ R-16 / R-09 |
 | FR-009 | 系统可以基于已入库语料自动推荐关联负面词（LLM 可用时用 LLM，不可用时退化为共现词频统计） | Should | 说明书 2.2.2 / R-27 |
@@ -163,7 +163,7 @@
 | `report_task` | id / type / range_start / range_end / dimensions / dim_filter / file_format / file_path / file_size / status / error_msg / created_by / finished_at | BIGINT / VARCHAR(16) / DATETIME / DATETIME / VARCHAR(255) / JSON / VARCHAR(16) / VARCHAR(512) / BIGINT / VARCHAR(16) / VARCHAR(512) / BIGINT / DATETIME | 索引 `(status, created_at)`、`(created_by, created_at)` | FR-036 报表异步任务 |
 | `analysis_task` | id / type / params_json / status / progress / result_ref / error_msg / started_at / finished_at | BIGINT / VARCHAR(16) / JSON / VARCHAR(16) / TINYINT / VARCHAR(255) / VARCHAR(512) / DATETIME / DATETIME | 索引 `(type, status)` | clustering / embedding / kpi |
 | `yuqing_stat_daily` | id / stat_date / platform_code / subject_id / negative_level / emotion_level / new_count / pending_count / handled_count / ignored_count / false_positive_count / avg_risk_score / event_count | BIGINT / DATE / VARCHAR(32) / BIGINT / VARCHAR(16) / VARCHAR(16) / INT / INT / INT / INT / INT / DECIMAL(5,2) / INT | 唯一索引 `uk_stat (stat_date, platform_code, subject_id, negative_level, emotion_level)` | FR-023/FR-034 预聚合表，APScheduler 每 5 分钟物化 |
-| `collect_adapter` | id / name / code / adapter_class / params_json / cron_expr / is_enabled / last_run_at / last_status | BIGINT / VARCHAR(64) / VARCHAR(32) / VARCHAR(128) / JSON / VARCHAR(64) / TINYINT / DATETIME / VARCHAR(16) | code 唯一 | FR-006 采集适配器占位 |
+| `collect_adapter` | id / name / code / adapter_class / params_json / cron_expr / is_enabled / last_run_at / last_status | BIGINT / VARCHAR(64) / VARCHAR(32) / VARCHAR(128) / JSON / VARCHAR(64) / TINYINT / DATETIME / VARCHAR(16) | code 唯一 | FR-006 采集适配器登记与调度；`last_status` 取 queued/running/success/partial/failed/skipped，凭据失效写 failed |
 
 ## 6. 接口契约
 
@@ -342,6 +342,7 @@
 
 | 版本 | 日期 | 变更内容 | 触发来源 |
 | --- | --- | --- | --- |
+| v1.12 | 2026-10-20 | **新增需求：微博公开搜索采集适配器（小红书/抖音仍为占位）**。① **选型依据（实测）**：带登录 Cookie 请求 `m.weibo.cn/api/container/getIndex` 返回 `{"ok":-100}` 且 cards 为空；同一 Cookie 下 `s.weibo.com/weibo?q=...` 正常返回 25 个 `feed_list_item` 卡片，故以**登录态网页版搜索结果**为主路径，未采用游客态 `genvisitor` 方案（链路更长且易失效）。② **后端**：新增 `app/services/adapters/weibo.py`——卡片正则解析、`parse_weibo_time`（刚刚/x分钟前/今天/昨天/MM月DD日/YYYY年MM月DD日/ISO/英文格式）、互动数解析（只取 `<a>` 内文本，规避 suda-data 中 seqid 长数字误判）、正文清洗（HTML 实体解码 + 私有区 emoji 剔除 + 「展开c/收起d」后缀 + `mask_text` 脱敏）、`_is_stale` 旧帖过滤；`base.py` 新增 `max_queries` / `limited_queries`（防探测词组合把请求量放大到 26 次/轮）；`config.py` 新增 `COLLECT_MAX_QUERIES`(4)、`WEIBO_COOKIE`、`WEIBO_REQUEST_INTERVAL_SECONDS`(5)、`WEIBO_MAX_AGE_DAYS`(180)，`.env.example` 补齐整个采集段。③ **状态口径**：`submit_adapter_fetch` 透传 `cookieExpired`，`run_adapter_task` 据此写 `last_status=failed`——此前凭据失效会显示「success 但 0 条」，把可诊断问题伪装成正常空结果。④ **运维脚本**：新增 `scripts/seed_social_adapters.py`（幂等登记 `weibo` 适配器行 `*/60 * * * *`、软删 `weibo_adapter` 占位行，支持 `--dry-run`）与 `scripts/probe_weibo_cookie.py`（只看卡片数与登录墙，不打印凭据）。⑤ **前端**：采集管理弹窗在 `cookieExpired` 时红字提示更新 `WEIBO_COOKIE`，占位说明文案改为「小红书/抖音等」。⑥ **验证**：新增 `tests/test_adapter_weibo.py`（13 条离线单测，不联网不依赖数据库）全绿；真机联调主体词 `fetched=29 / ingested=0（全部未命中主体词+负面词）`，负面词组合 `fetched=9 / ingested=3 / alerts=3`（`model_version=deepseek-flash`），旧帖过滤生效 `skippedOld=6`（含 2013/2022 年内容）。⑦ **已知边界**：登录态批量搜索存在限流风险，单轮查询数封顶 4、间隔 5s；当前 Cookie 的 `ALF` 约 2026-11-19 到期，失效后需更新 `WEIBO_COOKIE`（`last_status` 会转 failed 并在日志给出明确告警）。 | 用户需求（提供微博登录态 Cookie，要求先只落地微博适配器） |
 | v1.11 | 2026-10-19 | **实现期增量修订（不改变需求与验收标准，细化实现口径 + 性能修复）**：① **批量入库的 LLM 复核改为「按任务抽样」**——新增配置 `INGEST_LLM_MAX_PER_TASK`（默认 5，`.env.example` 同步），`ingest_batch` 新增 `llm_budget` 参数，导入/造数/采集任务在 `CHUNK_SIZE` 分批之间**共享同一额度**，额度耗尽后改走规则打分（`model_version=rule`，语义仍是 FR-016 允许的规则结果）；详情页单条「重新分析」不受限。动机：逐条同步调用 LLM（实测约 3s/条）会让网络密集任务长期占满 `TASK_WORKERS=4` 线程池，饿死聚类等 CPU 任务（NFR-004「服务不阻塞」/ NFR-012「降级不影响入库」）。实测：造数 60 条由 **115.65s → 14.21s**，`test_cluster_task` 不再超窗。② **入库管线批量化**：平台权重预取（`_source_weight_map`）、内容指纹分片批量探测（`_existing_dedup_hashes`，分片 500）、倒排表合并写入（`build_term_rows`），单条舆情的额外 SQL 由 4~5 次收敛为整批 3 次（沿用 SAVEPOINT + `IntegrityError` 兜底，幂等口径不变）。③ **预警规则保存**：逐档 `SELECT` 改为整批取回后按 `level` 建索引（`alert_service.update_rules`）。④ **测试可信度**：`test_import_negative_only` 改为用例自带主体词与组合规则（不再依赖演示库当前主题词），异步任务轮询改为「截止时间 + 指数退避」（`wait_for_task`，90s），新增数据库无关单测 6 条（`test_task_polling.py` / `test_ingest_terms.py`）。⑤ 验证：`python -m pytest -q` 全绿（80 用例 / 1 skip，含端到端 AC 链路）、`npm run type-check` 与 `npm run build` 均退出码 0 | 项目体检（`project-check-report.md`）P1/P2 项闭环 |
 | v1.10 | 2026-10-16 | **展示口径细化（FR-016 / AC-002 / EDGE-015 措辞细化，`model_version` 取值扩展，接口契约字段名不变）**：详情页「分析模型」此前只显示占位值 `llm`，无法看出用的哪个模型。① 后端：`llm.py` 新增 `format_model_version()` / `is_llm_version()` 与 `chat_json_with_model()`（返回解析结果 + 实际调用模型名，`chat_json()` 改为其薄封装、行为不变）；`analysis_service.analyze` 与 `ai_service.ask` 在 LLM 成功时把 `yuqing_analysis.model_version` 写为**真实模型名**（当前 `deepseek-flash`，长度按列宽 VARCHAR(32) 截断），降级仍为 `rule-fallback`、未启用 LLM 为 `rule`；② 前端：详情抽屉「分析模型」按口径渲染为 `deepseek-flash（LLM 复核）` / `规则引擎（LLM 降级回落）` / `规则引擎（未启用 LLM）`，AI 问答标签改为「DeepSeek 增强（模型名）」（判定由 `=== 'llm'` 改为排除规则侧取值）；③ 存量数据：新增幂等运维脚本 `scripts/normalize_model_version.py`（支持 `--dry-run`）把历史 `model_version='llm'` 回填为当前配置模型名，演示库已执行：13 条 `llm` → `deepseek-flash`；④ 验证：真实调用返回 `raw_model=deepseek-flash` 且落库值一致；`pytest tests/test_api_flow.py -k "ai_ask or posts"` 通过（另有两项既有失败与本次无关：`test_import_negative_only` 依赖已停用的「深大食堂」主体词、`test_cluster_task` 为异步任务超时） | 用户验收反馈（详情页「分析模型」只显示 llm） |
 | v1.9 | 2026-10-15 | **新增需求：定时自动采集可启停 + 前端采集管理**。① 后端：`collect_service` 新增 `set_adapter_enabled` / `due_adapter_codes` / `run_adapter_task` 等（cron 简化解析支持 `*/N`，其余 60 分钟兜底；到期判定=启用+已注册+超间隔+无进行中，超 30 分钟可重跑）；新增接口 `PUT /api/v1/collect/adapters/{code}/schedule`（鉴权 `collect:import`，审计留痕）；调度器新增 `run_due_adapters` 巡检 job（每 5 分钟，到期适配器投入线程池执行）。② 前端：监控列表新增「采集管理」按钮与弹窗（适配器列表/自动采集开关/立即采集/上次运行状态），占位适配器禁用操作；`api/index.ts` 新增 `scheduleAdapter`。③ 默认值：`baidu_news` 默认启用（每 30 分钟），`bilibili`/`tieba` 默认停用（被风控/网络不可达，避免失败任务噪音），可随时在弹窗切换。④ 验证：到期判定正确；调度器 16:06 自动提交采集并回写 `last_status=success`；task 153 抓取 312 条、入库 0（全部被 `dedup_hash` 幂等拦截）；前端 `npm run build` 通过。⑤ 采集结果明细：`submit_adapter_fetch` 返回 `ingested`/`unmatched`/`duplicated`/`alerts`，前端提示区分「入库 X 条」与「入库 0 条（过滤 N 条）」，消除「抓取数百条却无数据」的困惑；`COLLECT_PROBE_WORDS` 调整为口语化组合（避雷/后悔/吐槽/劝退/差评/坑人/退学…）。⑥ 模型对齐上游：默认 `DEEPSEEK_MODEL` 由 `deepseek-chat` 改为 `deepseek-flash`（上游模型列表显示名为 DeepSeek-V4.1-Flash，调用 ID 为 `deepseek-flash`；传 `deepseek-v4.1-flash` 会被上游 400 拒绝），实测连通与负面判定均正常 | 用户新增需求（定时自动采集可启停 + 一键采集） |

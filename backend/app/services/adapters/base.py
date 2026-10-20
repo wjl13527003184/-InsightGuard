@@ -83,6 +83,21 @@ class BaseAdapter(ABC):
         except (TypeError, ValueError):
             return settings.COLLECT_MAX_PAGES
 
+    def max_queries(self, params: dict[str, Any] | None) -> int:
+        """单轮最多展开多少个查询组合（v1.12）。
+
+        `probe_queries` 默认展开 1 + 探测词数量个组合，再乘以页数会放大成几十次请求；
+        对需要登录态或风控严格的站点（微博）极易触发限流，故统一封顶。
+        """
+        try:
+            return max(1, min(20, int((params or {}).get("maxQueries") or settings.COLLECT_MAX_QUERIES)))
+        except (TypeError, ValueError):
+            return settings.COLLECT_MAX_QUERIES
+
+    def limited_queries(self, params: dict[str, Any] | None) -> list[str]:
+        """按 `max_queries` 截断后的查询词列表。"""
+        return self.probe_queries(params)[: self.max_queries(params)]
+
     def polite_sleep(self) -> None:
         time.sleep(max(0.5, float(settings.COLLECT_REQUEST_INTERVAL_SECONDS)))
 
