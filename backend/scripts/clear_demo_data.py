@@ -1,8 +1,10 @@
 """清理模拟演示数据脚本（默认清除 source_type='generate' 的模拟舆情及其衍生数据）。
 
 用法：
-    python scripts/clear_demo_data.py            # 实际执行
-    python scripts/clear_demo_data.py --dry-run  # 只统计不删除
+    python scripts/clear_demo_data.py                          # 实际执行（只清 source_type='generate'）
+    python scripts/clear_demo_data.py --dry-run                # 只统计不删除
+    python scripts/clear_demo_data.py --include-sample-import  # 连同 example.com 示例/测试导入一起清
+    python scripts/clear_demo_data.py --include-sample-import --dry-run
 
 清理范围（模拟舆情 post 的全部衍生数据）：
   - yuqing_post（source_type='generate'）
@@ -14,7 +16,11 @@
   - yuqing_stat_daily（预聚合，调度器每 5 分钟重新物化）
   - collect_task 中 type='generate' 的任务行（软删除，保留审计痕迹）
 
-注意：source_type='import' 的 Excel 导入数据不会被删除。
+注意：
+  - 默认只清 `source_type='generate'`；加 `--include-sample-import` 才会额外清掉
+    URL 固定为 `https://example.com/...` 的示例/测试导入数据（真实导入与适配器抓取数据保留）。
+  - `yuqing_event` / `yuqing_cluster` / `yuqing_propagation_*` / `yuqing_stat_daily`
+    为全局表，会被整体清空，剩余舆情的进件衍生数据需重新入库或跑聚类后重建。
 """
 
 from __future__ import annotations
@@ -25,7 +31,7 @@ from _bootstrap import bootstrap
 
 bootstrap()
 
-from sqlalchemy import delete, func, select, update  # noqa: E402
+from sqlalchemy import delete, func, or_, select, update  # noqa: E402
 
 from app.core.config import validate_runtime_config  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
@@ -48,14 +54,26 @@ from app.models import (  # noqa: E402
 )
 
 
-def run(dry_run: bool) -> None:
+def run(dry_run: bool, include_sample_import: bool = False) -> None:
     with SessionLocal() as db:
-        post_ids = [
+        generate_ids = [
             row[0]
             for row in db.execute(
                 select(YuqingPost.id).where(YuqingPost.source_type == "generate")
             ).all()
         ]
+        # 示例/测试导入：URL 固定为 example.com（pytest 夹具与 make_sample_history 产物），非真实来源
+        sample_ids: list[int] = []
+        if include_sample_import:
+            sample_ids = [
+                row[0]
+                for row in db.execute(
+                    select(YuqingPost.id).where(YuqingPost.url.like("https://example.com/%"))
+                ).all()
+            ]
+        # 造数数据的 url 同样是 example.com，统计时按差集口径展示，避免重复计数
+        sample_only = sorted(set(sample_ids) - set(generate_ids))
+        post_ids = sorted({*generate_ids, *sample_ids})
         order_ids = [
             row[0]
             for row in db.execute(
@@ -69,8 +87,30 @@ def run(dry_run: bool) -> None:
             ).all()
         ]
 
+        # 事件/传播/聚类只清「仅被待删舆情引用」的部分，避免误伤仍在库中的真实抓取数据
+        event_ids = {
+            row[0]
+            for row in db.execute(
+                select(YuqingPost.event_id).where(
+                    YuqingPost.id.in_(post_ids or [0]), YuqingPost.event_id.is_not(None)
+                )
+            ).all()
+        }
+        if event_ids:
+            kept_events = {
+                row[0]
+                for row in db.execute(
+                    select(YuqingPost.event_id).where(
+                        YuqingPost.event_id.in_(event_ids), YuqingPost.id.not_in(post_ids)
+                    )
+                ).all()
+            }
+            event_ids -= kept_events
+
         stats = {
-            "模拟舆情 posts": len(post_ids),
+            "模拟舆情 posts(generate)": len(generate_ids),
+            "示例导入 posts(example.com)": len(sample_only),
+            "待清理 posts 合计": len(post_ids),
             "分析结果 analysis": db.execute(
                 select(func.count()).select_from(YuqingAnalysis).where(YuqingAnalysis.post_id.in_(post_ids or [0]))
             ).scalar_one(),
@@ -88,10 +128,27 @@ def run(dry_run: bool) -> None:
             "工单时间线 timeline": db.execute(
                 select(func.count()).select_from(DispatchTimeline).where(DispatchTimeline.order_id.in_(order_ids or [0]))
             ).scalar_one(),
-            "传播节点 nodes": db.execute(select(func.count()).select_from(YuqingPropagationNode)).scalar_one(),
-            "传播边 edges": db.execute(select(func.count()).select_from(YuqingPropagationEdge)).scalar_one(),
-            "事件 events": db.execute(select(func.count()).select_from(YuqingEvent)).scalar_one(),
-            "聚类簇 clusters": db.execute(select(func.count()).select_from(YuqingCluster)).scalar_one(),
+            "传播节点 nodes": db.execute(
+                select(func.count())
+                .select_from(YuqingPropagationNode)
+                .where(
+                    or_(
+                        YuqingPropagationNode.post_id.in_(post_ids or [0]),
+                        YuqingPropagationNode.event_id.in_(event_ids or [""]),
+                    )
+                )
+            ).scalar_one(),
+            "传播边 edges": db.execute(
+                select(func.count())
+                .select_from(YuqingPropagationEdge)
+                .where(YuqingPropagationEdge.event_id.in_(event_ids or [""]))
+            ).scalar_one(),
+            "事件 events": db.execute(
+                select(func.count()).select_from(YuqingEvent).where(YuqingEvent.event_id.in_(event_ids or [""]))
+            ).scalar_one(),
+            "聚类簇 clusters": db.execute(
+                select(func.count()).select_from(YuqingCluster).where(YuqingCluster.event_id.in_(event_ids or [""]))
+            ).scalar_one(),
             "预聚合 stat_daily": db.execute(select(func.count()).select_from(YuqingStatDaily)).scalar_one(),
             "模拟任务 collect_task(generate)": db.execute(
                 select(func.count()).select_from(CollectTask).where(CollectTask.type == "generate", CollectTask.deleted_at.is_(None))
@@ -115,10 +172,18 @@ def run(dry_run: bool) -> None:
         db.execute(delete(AlertRecord).where(AlertRecord.post_id.in_(post_ids)))
         db.execute(delete(DispatchTimeline).where(DispatchTimeline.order_id.in_(order_ids or [0])))
         db.execute(delete(DispatchOrder).where(DispatchOrder.post_id.in_(post_ids)))
-        db.execute(delete(YuqingPropagationNode))
-        db.execute(delete(YuqingPropagationEdge))
-        db.execute(delete(YuqingCluster))
-        db.execute(delete(YuqingEvent))
+        db.execute(
+            delete(YuqingPropagationNode).where(
+                or_(
+                    YuqingPropagationNode.post_id.in_(post_ids),
+                    YuqingPropagationNode.event_id.in_(event_ids or [""]),
+                )
+            )
+        )
+        db.execute(delete(YuqingPropagationEdge).where(YuqingPropagationEdge.event_id.in_(event_ids or [""])))
+        db.execute(delete(YuqingCluster).where(YuqingCluster.event_id.in_(event_ids or [""])))
+        db.execute(delete(YuqingEvent).where(YuqingEvent.event_id.in_(event_ids or [""])))
+        # 预聚合为全局物化结果，删除后由调度器按剩余数据重新计算（约 5 分钟）
         db.execute(delete(YuqingStatDaily))
         db.execute(delete(YuqingPost).where(YuqingPost.id.in_(post_ids)))
         db.execute(
@@ -127,16 +192,25 @@ def run(dry_run: bool) -> None:
             .values(deleted_at=__import__("app.core.timeutil", fromlist=["now"]).now())
         )
         db.commit()
-        print(f"\n[OK] 已清理 {len(post_ids)} 条模拟舆情及其衍生数据（导入数据不受影响）")
+        print(
+            f"\n[OK] 已清理 {len(post_ids)} 条模拟舆情及其衍生数据"
+            f"（generate {len(generate_ids)} 条，示例导入 {len(sample_only)} 条；"
+            "真实抓取数据不受影响）"
+        )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="清理模拟演示数据")
     parser.add_argument("--dry-run", action="store_true", help="只统计不删除")
+    parser.add_argument(
+        "--include-sample-import",
+        action="store_true",
+        help="同时清理 URL 为 example.com 的示例/测试导入数据（默认保留所有导入数据）",
+    )
     args = parser.parse_args()
     setup_logging("INFO")
     validate_runtime_config()
-    run(args.dry_run)
+    run(args.dry_run, args.include_sample_import)
 
 
 if __name__ == "__main__":
