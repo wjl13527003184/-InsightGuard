@@ -240,6 +240,7 @@ def row_to_dict(
         "sourceType": post.source_type,
         "riskScore": analysis.risk_score if analysis else None,
         "negativeLevel": analysis.negative_level if analysis else None,
+        "isNegative": (not analysis_service.is_non_negative(analysis)) if analysis else None,
         "emotionLevel": analysis.emotion_level if analysis else None,
         "negativeSummary": analysis.negative_summary if analysis else None,
         "spreadTrend": analysis.spread_trend if analysis else None,

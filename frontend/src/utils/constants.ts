@@ -31,6 +31,7 @@ export const RISK_COLOR_STOPS: { min: number; color: string }[] = [
 export const RISK_COLOR_UNKNOWN = '#909399'
 
 export const LEVEL_COLORS: Record<string, string> = {
+  非负面: '#67C23A',
   轻微抱怨: '#909399',
   明显投诉: '#E6A23C',
   重大危机: '#F56C6C',

@@ -23,6 +23,7 @@
           <RiskTags
             :risk-score="detail.riskScore"
             :negative-level="detail.negativeLevel"
+            :is-negative="detail.isNegative"
             :emotion-level="detail.emotionLevel"
             :spread-trend="detail.spreadTrend"
             :dispatch-status="detail.dispatchStatus"

@@ -116,6 +116,7 @@
             <RiskTags
               :risk-score="row.riskScore"
               :negative-level="row.negativeLevel"
+              :is-negative="row.isNegative"
               :emotion-level="row.emotionLevel"
               :spread-trend="row.spreadTrend"
               :dispatch-status="row.dispatchStatus"

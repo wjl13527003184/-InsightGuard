@@ -87,6 +87,8 @@ def _sanitize_llm_result(data: dict[str, Any], rule: ScoreResult) -> dict[str, A
         "negative_summary": rule.negative_summary,
         "dispatch_suggestion": None,
         "dimensions": rule.dimensions,
+        #: 语义复核结论：与「负面等级」解耦，供展示层区分「非负面」标签。
+        "is_negative": True,
     }
     is_negative = data.get("isNegative")
     if is_negative is False:
@@ -94,6 +96,7 @@ def _sanitize_llm_result(data: dict[str, Any], rule: ScoreResult) -> dict[str, A
         result["risk_score"] = min(rule.risk_score, 20)
         result["emotion_level"] = "中性"
         result["negative_level"] = LEVEL_MINOR
+        result["is_negative"] = False
         result["negative_summary"] = f"非负面（{not_negative_reason}）：{(rule.negative_summary or '')[:40]}"
         result["dispatch_suggestion"] = (
             f"LLM 复核判定非负面（{not_negative_reason}），纳入观察，无需处置。"
@@ -154,6 +157,7 @@ def _rule_final(rule: ScoreResult) -> dict[str, Any]:
         "negative_summary": rule.negative_summary,
         "dispatch_suggestion": None,
         "dimensions": rule.dimensions,
+        "is_negative": True,
     }
 
 
@@ -221,7 +225,11 @@ def _upsert_row(
     row.emotion_level = final["emotion_level"]
     row.negative_level = final["negative_level"]
     row.risk_score = int(final["risk_score"])
-    row.risk_dimension_json = {"dimensions": final["dimensions"], "signals": rule.signals}
+    row.risk_dimension_json = {
+        "dimensions": final["dimensions"],
+        "signals": rule.signals,
+        "isNegative": bool(final.get("is_negative", True)),
+    }
     row.negative_summary = final["negative_summary"]
     row.spread_score = Decimal(str(rule.spread_score))
     row.spread_trend = rule.spread_trend
@@ -267,6 +275,24 @@ def analyze(
     return _upsert_row(db, post, rule, final, model_version)
 
 
+def is_non_negative(row: YuqingAnalysis | None) -> bool:
+    """是否为「语义复核判定非负面」的观察级记录。
+
+    与 0-49 分的「轻微抱怨」档位解耦：这类记录风险分被压到 ≤20 便于观察，
+    但不应在展示层被读成负面等级。优先读打分落库时写入的 `isNegative` 标记；
+    v1.7~本版之前的历史数据没有该标记，用摘要前缀 + 观察级分数兜底识别。
+    """
+    if row is None:
+        return False
+    extra = row.risk_dimension_json if isinstance(row.risk_dimension_json, dict) else {}
+    if "isNegative" in extra:
+        return not bool(extra["isNegative"])
+    return bool(
+        (row.negative_summary or "").startswith("非负面（")
+        and int(row.risk_score or 0) <= 20
+    )
+
+
 def analysis_to_dict(row: YuqingAnalysis | None) -> dict[str, Any] | None:
     if row is None:
         return None
@@ -275,6 +301,7 @@ def analysis_to_dict(row: YuqingAnalysis | None) -> dict[str, Any] | None:
         "polarityScore": float(row.polarity_score or 0),
         "emotionLevel": row.emotion_level,
         "negativeLevel": row.negative_level,
+        "isNegative": not is_non_negative(row),
         "riskScore": row.risk_score,
         "riskDimensions": (row.risk_dimension_json or {}).get("dimensions"),
         "signals": (row.risk_dimension_json or {}).get("signals"),
