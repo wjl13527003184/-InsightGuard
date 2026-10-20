@@ -51,6 +51,9 @@ logger = get_logger(__name__)
 #: 单次事务提交的行数（避免长事务与大内存占用）
 CHUNK_SIZE = 200
 
+#: 适配器处于 running 超过该分钟数视为上次异常遗留：允许重跑，并在列表展示为 timeout
+RUNNING_TIMEOUT_MINUTES = 30
+
 
 # ---------------------------------------------------------------- 采集适配器协议
 
@@ -72,6 +75,14 @@ def register_adapter(adapter: CollectAdapter) -> None:
 
 
 def adapter_to_dict(row) -> dict[str, Any]:
+    last_status = row.last_status
+    if (
+        last_status == "running"
+        and row.last_run_at
+        and (now() - row.last_run_at).total_seconds() >= RUNNING_TIMEOUT_MINUTES * 60
+    ):
+        # 进程重启或线程异常会留下长期 running；展示为 timeout，避免「看似一直在跑」
+        last_status = "timeout"
     return {
         "id": row.id,
         "name": row.name,
@@ -81,7 +92,7 @@ def adapter_to_dict(row) -> dict[str, Any]:
         "isEnabled": bool(row.is_enabled),
         "registered": row.code in _ADAPTERS,
         "lastRunAt": row.last_run_at.strftime("%Y-%m-%d %H:%M:%S") if row.last_run_at else None,
-        "lastStatus": row.last_status,
+        "lastStatus": last_status,
         "note": row.note,
     }
 
@@ -144,8 +155,8 @@ def _adapter_is_due(row) -> bool:
         return False
     current = now()
     if row.last_status == "running" and row.last_run_at:
-        # 防重叠：进行中且未超时（30 分钟）则跳过；超时视为上次异常遗留，允许重跑
-        if (current - row.last_run_at).total_seconds() < 30 * 60:
+        # 防重叠：进行中且未超时则跳过；超时视为上次异常遗留，允许重跑
+        if (current - row.last_run_at).total_seconds() < RUNNING_TIMEOUT_MINUTES * 60:
             return False
     if row.last_run_at is None:
         return True
@@ -173,7 +184,7 @@ def run_adapter_task(code: str) -> dict[str, Any]:
         if row is None:
             return {"code": code, "started": False, "message": "适配器不存在"}
         if row.last_status == "running" and row.last_run_at and \
-                (now() - row.last_run_at).total_seconds() < 30 * 60:
+                (now() - row.last_run_at).total_seconds() < RUNNING_TIMEOUT_MINUTES * 60:
             return {"code": code, "started": False, "message": "上一次运行尚未结束，跳过"}
         row.last_run_at = now()
         row.last_status = "running"

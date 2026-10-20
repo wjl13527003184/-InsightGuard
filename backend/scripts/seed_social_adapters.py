@@ -33,8 +33,9 @@ REAL_ADAPTERS: list[tuple[str, str, str, str]] = [
     ("weibo", "微博公开搜索适配器", "app.services.adapters.weibo:WeiboAdapter", "*/60 * * * *"),
 ]
 
-#: 需要清理的历史占位行（init_db 预置，已被真实适配器取代）
-LEGACY_PLACEHOLDERS: list[str] = ["weibo_adapter"]
+#: 需要清理的历史占位行（init_db 预置，已被真实适配器取代，留着会让「采集管理」出现重复条目）
+#: `xhs_adapter` / `campus_import` 保留：小红书尚未实现真实抓取，校园墙由导入任务驱动
+LEGACY_PLACEHOLDERS: list[str] = ["weibo_adapter", "tieba_adapter"]
 
 NOTE = "登录态低频抓取公开搜索结果；Cookie 失效会标记 failed，负面过滤由关键词匹配完成"
 

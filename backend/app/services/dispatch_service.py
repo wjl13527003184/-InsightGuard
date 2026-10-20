@@ -103,7 +103,9 @@ def create_orders(
             select(DispatchOrder).where(
                 DispatchOrder.post_id == post.id,
                 DispatchOrder.deleted_at.is_(None),
-                DispatchOrder.status.notin_(["archived", "ignored", "closed"]),
+                # 终态（归档/忽略/关闭/误报）不阻塞再次派单：误报是终态而非「进行中」，
+                # 否则被标过误报的舆情会永久无法重新派单（operator 也无权操作他人工单）。
+                DispatchOrder.status.notin_(["archived", "ignored", "closed", "false_positive"]),
             )
         ).scalar_one_or_none()
         if existing is not None and keep_existing:

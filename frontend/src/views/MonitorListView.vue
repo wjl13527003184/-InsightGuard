@@ -256,26 +256,31 @@
     </el-dialog>
 
     <!-- 采集管理弹窗 -->
-    <el-dialog v-model="collectManagerVisible" title="采集管理（爬虫）" width="720px">
+    <el-dialog v-model="collectManagerVisible" title="采集管理（爬虫）" width="min(900px, 94vw)">
       <div class="yq-muted mb10">
         「自动采集」开启后，调度器每 5 分钟巡检一次，按各适配器的调度周期自动抓取；
         「立即采集」手动执行一次（含 LLM 语义复核，约 1~3 分钟）。来源会按结果链接归一为真实平台。
       </div>
-      <el-table :data="adapters" v-loading="adaptersLoading" size="small">
-        <el-table-column prop="name" label="适配器" min-width="150" />
-        <el-table-column prop="code" label="编码" width="100" />
-        <el-table-column label="调度周期" width="110">
+      <el-table
+        :data="adapters"
+        v-loading="adaptersLoading"
+        size="small"
+        class="collect-table"
+      >
+        <el-table-column prop="name" label="适配器" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="code" label="编码" width="130" show-overflow-tooltip />
+        <el-table-column label="调度周期" width="115">
           <template #default="{ row }">
-            <span class="yq-muted">{{ row.cronExpr || '手动' }}</span>
+            <span class="yq-muted collect-nowrap">{{ row.cronExpr || '手动' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="上次运行" min-width="170">
+        <el-table-column label="上次运行" min-width="180">
           <template #default="{ row }">
-            <div>{{ row.lastRunAt || '从未运行' }}</div>
+            <div class="collect-nowrap">{{ row.lastRunAt || '从未运行' }}</div>
             <el-tag v-if="row.lastStatus" :type="statusTagType(row.lastStatus)" size="small">{{ row.lastStatus }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="自动采集" width="90">
+        <el-table-column label="自动采集" width="90" align="center">
           <template #default="{ row }">
             <el-switch
               :model-value="row.isEnabled"
@@ -284,22 +289,26 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="100">
+        <el-table-column label="操作" width="112" align="center" fixed="right">
           <template #default="{ row }">
             <el-button
+              v-if="row.registered"
               size="small"
               type="primary"
               plain
-              :disabled="!row.registered"
+              class="collect-run-btn"
               :loading="runningCode === row.code"
               @click="runAdapterNow(row)"
             >
               立即采集
             </el-button>
+            <span v-else class="yq-muted">占位</span>
           </template>
         </el-table-column>
       </el-table>
-      <div class="yq-muted mt10">「未注册」的适配器为占位（小红书/抖音等尚未实现真实抓取），不可启停与触发。</div>
+      <div class="yq-muted mt10">
+        标记「占位」的适配器尚未实现真实抓取（小红书/抖音等），不提供启停与触发。
+      </div>
     </el-dialog>
 
     <!-- 批量派单 -->
@@ -454,6 +463,7 @@ function statusTagType(status: string) {
   if (status === 'success') return 'success'
   if (status === 'failed') return 'danger'
   if (status === 'running') return 'primary'
+  if (status === 'timeout') return 'warning'
   return 'info'
 }
 
@@ -663,5 +673,22 @@ onMounted(async () => {
 
 .clickable-table :deep(.el-table__row) {
   cursor: pointer;
+}
+
+/* 采集管理表格：避免时间/表达式折行导致行高不一致，按钮不被横向滚动遮挡 */
+.collect-nowrap {
+  white-space: nowrap;
+}
+
+.collect-run-btn {
+  min-width: 88px;
+}
+
+.collect-table :deep(.el-table__cell) {
+  vertical-align: middle;
+}
+
+.collect-table :deep(.el-table__body-wrapper) {
+  overflow-x: auto;
 }
 </style>
