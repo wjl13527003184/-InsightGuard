@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from app.core.config import settings
 from app.core.timeutil import now
 from app.services.adapters.weibo import (
     WeiboAdapter,
@@ -157,8 +158,15 @@ def test_parse_search_page_empty_html() -> None:
 # ---------------------------------------------------------------- 旧帖过滤
 
 
-def test_is_stale_filters_old_posts() -> None:
+def test_is_stale_filters_old_posts(monkeypatch) -> None:
+    # 显式设定阈值，避免受 .env（本项目演示环境设为 0 = 不限制）影响
+    monkeypatch.setattr(settings, "WEIBO_MAX_AGE_DAYS", 180, raising=False)
     assert WeiboAdapter._is_stale(now() - timedelta(days=3650)) is True
     assert WeiboAdapter._is_stale(now() - timedelta(days=1)) is False
     # 时间未知时保留，交由入库侧兜底
     assert WeiboAdapter._is_stale(None) is False
+
+
+def test_is_stale_disabled(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "WEIBO_MAX_AGE_DAYS", 0, raising=False)
+    assert WeiboAdapter._is_stale(now() - timedelta(days=3650)) is False

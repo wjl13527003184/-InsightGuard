@@ -241,6 +241,7 @@ def load_posts(db: Session, task: ReportTask) -> list[dict[str, Any]]:
             "platformCode": post.platform_code,
             "author": post.author or "",
             "publishTime": post.publish_time.strftime("%Y-%m-%d %H:%M:%S") if post.publish_time else "",
+            "collectTime": post.collect_time.strftime("%Y-%m-%d %H:%M:%S") if post.collect_time else "",
             "riskScore": analysis.risk_score if analysis else "",
             "negativeLevel": analysis.negative_level if analysis else "",
             "emotionLevel": analysis.emotion_level if analysis else "",
@@ -389,12 +390,13 @@ def _sheet_rows(payload: dict[str, Any]) -> dict[str, list[list[Any]]]:
     sheets["热点话题"] = topic_rows
 
     post_rows: list[list[Any]] = [[
-        "ID", "标题", "平台", "作者", "发布时间", "风险分", "负面等级",
+        "ID", "标题", "平台", "作者", "发布时间", "入库时间", "风险分", "负面等级",
         "情绪强度", "传播趋势", "处置状态", "命中负面词", "负面摘要", "链接",
     ]]
     for post in payload["posts"]:
         post_rows.append([
-            post["id"], post["title"], post["platformCode"], post["author"], post["publishTime"],
+            post["id"], post["title"], post["platformCode"], post["author"],
+            post["publishTime"], post["collectTime"],
             post["riskScore"], post["negativeLevel"], post["emotionLevel"], post["spreadTrend"],
             post["dispatchStatus"], post["matchedWords"], post["negativeSummary"], post["url"],
         ])

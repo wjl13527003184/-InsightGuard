@@ -100,7 +100,7 @@
         class="clickable-table"
       >
         <el-table-column type="selection" width="42" />
-        <el-table-column label="舆情内容" min-width="260">
+        <el-table-column label="舆情内容" min-width="210">
           <template #default="{ row }">
             <div class="cell-title">{{ row.title || truncate(row.content, 40) }}</div>
             <div class="yq-muted">{{ truncate(row.negativeSummary || row.content, 62) }}</div>
@@ -111,7 +111,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="判定结果" width="230">
+        <el-table-column label="判定结果" width="205">
           <template #default="{ row }">
             <RiskTags
               :risk-score="row.riskScore"
@@ -123,18 +123,33 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="来源" width="90">
+        <el-table-column label="来源" width="78">
           <template #default="{ row }">{{ platformName(row.platformCode) }}</template>
         </el-table-column>
-        <el-table-column label="发布时间" width="140">
+        <el-table-column width="132">
+          <template #header>
+            <el-tooltip content="原文链接中文章的发布时间（北京时间）" placement="top">
+              <span class="collect-nowrap">发布时间</span>
+            </el-tooltip>
+          </template>
           <template #default="{ row }">{{ formatDateTime(row.publishTime) }}</template>
         </el-table-column>
-        <el-table-column label="互动" width="120">
+        <el-table-column width="132">
+          <template #header>
+            <el-tooltip content="该条舆情进入本系统的时间（北京时间）" placement="top">
+              <span class="collect-nowrap">入库时间</span>
+            </el-tooltip>
+          </template>
+          <template #default="{ row }">
+            <span class="yq-muted">{{ formatDateTime(row.collectTime) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="互动" width="96">
           <template #default="{ row }">
             <span class="yq-muted">{{ formatNumber(row.likes) }} / {{ formatNumber(row.comments) }} / {{ formatNumber(row.shares) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="140" fixed="right">
+        <el-table-column label="操作" width="106" fixed="right">
           <template #default="{ row }">
             <el-button size="small" link type="primary" @click.stop="openPost(row.id)">详情</el-button>
             <el-button
