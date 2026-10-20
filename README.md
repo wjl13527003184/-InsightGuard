@@ -166,12 +166,21 @@ yuqingfenxi-demo/
 
 ```bash
 cd backend
-python -m pytest -q                 # 单元 + 端到端，共 80 个用例
+python -m pytest -q                 # 单元 + 端到端，共 98 个用例
 python -m ruff check app tests scripts  # 静态检查（配置见 backend/ruff.toml）
 python scripts/smoke_test.py        # 真实启动服务并依次调用关键接口
 python scripts/fix_stuck_tasks.py   # 运维：清理进程重启后滞留的 queued/running 任务
 python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说明书默认口径（50/70/90）
+
+# 必做：pytest 直接跑在演示库上，跑完立即清掉测试数据，避免污染演示环境
+python scripts/clear_demo_data.py --include-sample-import --include-test-artifacts --dry-run
+python scripts/clear_demo_data.py --include-sample-import --include-test-artifacts
 ```
+
+> pytest 每个用例都会创建「测试主体{时间戳}」「测试负面{N}」、上传 `posts.csv` / `errors.csv`、
+> 造 `example.com` 舆情与「自动化批量忽略」工单。`--include-test-artifacts` 会连带清理这些残留，
+> `--include-sample-import` 清理 `example.com` 舆情；真实采集（adapter）与真实导入数据不受影响。
+> 清理后按 `source_type` / `platform_code` 复核剩余数据，确认只剩真实数据再演示。
 
 - 单元测试：
   - `tests/test_matcher.py`（9 例）——按词匹配、否定抑制、白名单、灵敏度阈值、窗口限制。
@@ -199,7 +208,7 @@ python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说
 | `smoke_test.py` | 冒烟测试：启动服务后依次调用关键接口 |
 | `reset_alert_rules.py` | 恢复分级预警规则为默认口径（50/70/90） |
 | `seed_baiyun_keywords.py` | 幂等写入「广东白云学院」主题词、来源字典与适配器登记 |
-| `clear_demo_data.py` | 清除 `source_type='generate'` 的模拟舆情及衍生数据，支持 `--dry-run` |
+| `clear_demo_data.py` | 清除 `source_type='generate'` 模拟舆情及衍生数据；`--include-sample-import` 连带 `example.com` 示例导入、`--include-test-artifacts` 连带 pytest 残留（测试主体/测试负面词/规则/临时导入任务/自动化工单）；支持 `--dry-run` |
 | `make_sample_history.py` | 生成 44 行真实感历史样本 CSV |
 | `import_history.py` | 导入历史样本并输出打分/预警验证摘要 |
 | `normalize_platform_codes.py` | 归一存量 `platform_code`（中文名转编码）并同步重算指纹与预聚合，支持 `--dry-run` |

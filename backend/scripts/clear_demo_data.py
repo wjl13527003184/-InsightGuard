@@ -4,7 +4,11 @@
     python scripts/clear_demo_data.py                          # 实际执行（只清 source_type='generate'）
     python scripts/clear_demo_data.py --dry-run                # 只统计不删除
     python scripts/clear_demo_data.py --include-sample-import  # 连同 example.com 示例/测试导入一起清
-    python scripts/clear_demo_data.py --include-sample-import --dry-run
+    python scripts/clear_demo_data.py --include-test-artifacts # 连同 pytest 残留（测试主体/测试负面词/测试任务/自动化工单）
+    python scripts/clear_demo_data.py --include-sample-import --include-test-artifacts --dry-run
+
+推荐：每次跑完 `pytest` 后执行
+    python scripts/clear_demo_data.py --include-sample-import --include-test-artifacts
 
 清理范围（模拟舆情 post 的全部衍生数据）：
   - yuqing_post（source_type='generate'）
@@ -42,6 +46,10 @@ from app.models import (  # noqa: E402
     CollectTask,
     DispatchOrder,
     DispatchTimeline,
+    MonitorKeywordRule,
+    MonitorNegativeWord,
+    MonitorSubject,
+    MonitorWhitelist,
     YuqingAnalysis,
     YuqingCluster,
     YuqingEvent,
@@ -53,8 +61,103 @@ from app.models import (  # noqa: E402
     YuqingStatDaily,
 )
 
+#: pytest 用例创建的关键词资源前缀（`tests/test_api_flow.py` 用「测试主体{时间戳}」/「测试负面{N}」）
+TEST_SUBJECT_PREFIX = "测试主体"
+TEST_NEGATIVE_PREFIX = "测试负面"
+#: pytest 上传的临时导入文件名
+TEST_IMPORT_FILES = ("posts.csv", "errors.csv")
+#: pytest 批量动作写入的备注特征
+TEST_REMARK_PATTERNS = ("%自动化%", "流转至 %")
 
-def run(dry_run: bool, include_sample_import: bool = False) -> None:
+
+
+
+def _purge_test_artifacts(db, dry_run: bool) -> None:
+    """清理 pytest 残留：测试主体/测试负面词及其规则、临时导入任务、自动化备注工单。
+
+    pytest 直接跑在演示库上，每个用例都会创建「测试主体{时间戳}」「测试负面{N}」与
+    上传 `posts.csv` / `errors.csv`，跑完不清理会让关键词列表与采集任务被噪音淹没。
+    """
+    from app.core.timeutil import now
+
+    subject_ids = [
+        row[0] for row in db.execute(
+            select(MonitorSubject.id).where(
+                MonitorSubject.word.like(f"{TEST_SUBJECT_PREFIX}%")
+            )
+        ).all()
+    ]
+    word_ids = [
+        row[0] for row in db.execute(
+            select(MonitorNegativeWord.id).where(
+                MonitorNegativeWord.word.like(f"{TEST_NEGATIVE_PREFIX}%")
+            )
+        ).all()
+    ]
+    rule_rows = db.execute(
+        select(MonitorKeywordRule.id).where(
+            or_(
+                MonitorKeywordRule.subject_id.in_(subject_ids or [0]),
+                MonitorKeywordRule.negative_word_id.in_(word_ids or [0]),
+            )
+        )
+    ).scalars().all()
+    order_ids = [
+        row[0] for row in db.execute(
+            select(DispatchOrder.id).where(
+                or_(*[DispatchOrder.remark.like(p) for p in TEST_REMARK_PATTERNS])
+            )
+        ).all()
+    ]
+    task_ids = [
+        row[0] for row in db.execute(
+            select(CollectTask.id).where(
+                CollectTask.file_name.in_(TEST_IMPORT_FILES),
+                CollectTask.deleted_at.is_(None),
+            )
+        ).all()
+    ]
+    whitelist_ids = [
+        row[0] for row in db.execute(
+            select(MonitorWhitelist.id).where(
+                MonitorWhitelist.phrase.like("%测试%"),
+                MonitorWhitelist.deleted_at.is_(None),
+            )
+        ).all()
+    ]
+
+    print("\n将清理 pytest 残留：")
+    print(f"  测试主体 subject: {len(subject_ids)}")
+    print(f"  测试负面词 negative_word: {len(word_ids)}")
+    print(f"  关联关键词规则 rules: {len(rule_rows)}")
+    print(f"  自动化备注工单 orders: {len(order_ids)}")
+    print(f"  临时导入任务 collect_task: {len(task_ids)}")
+    print(f"  白名单白条 whitelist: {len(whitelist_ids)}")
+
+    if dry_run:
+        return
+
+    db.execute(delete(DispatchTimeline).where(DispatchTimeline.order_id.in_(order_ids or [0])))
+    db.execute(delete(DispatchOrder).where(DispatchOrder.id.in_(order_ids or [0])))
+    db.execute(delete(MonitorKeywordRule).where(MonitorKeywordRule.id.in_(rule_rows or [0])))
+    db.execute(delete(MonitorNegativeWord).where(MonitorNegativeWord.id.in_(word_ids or [0])))
+    db.execute(delete(MonitorSubject).where(MonitorSubject.id.in_(subject_ids or [0])))
+    if whitelist_ids:
+        db.execute(
+            update(MonitorWhitelist)
+            .where(MonitorWhitelist.id.in_(whitelist_ids))
+            .values(deleted_at=now())
+        )
+    if task_ids:
+        db.execute(
+            update(CollectTask)
+            .where(CollectTask.id.in_(task_ids))
+            .values(deleted_at=now())
+        )
+
+
+def run(dry_run: bool, include_sample_import: bool = False,
+        include_test_artifacts: bool = False) -> None:
     with SessionLocal() as db:
         generate_ids = [
             row[0]
@@ -158,11 +261,18 @@ def run(dry_run: bool, include_sample_import: bool = False) -> None:
         for name, count in stats.items():
             print(f"  {name}: {count}")
 
+        if include_test_artifacts:
+            _purge_test_artifacts(db, dry_run)
+
         if dry_run:
             print("\n[dry-run] 未执行删除")
             return
         if not post_ids:
-            print("\n[OK] 没有模拟数据，无需清理")
+            if include_test_artifacts:
+                db.commit()
+                print("\n[OK] 没有模拟数据，已清理 pytest 残留")
+            else:
+                print("\n[OK] 没有模拟数据，无需清理")
             return
 
         db.execute(delete(YuqingPostTerm).where(YuqingPostTerm.post_id.in_(post_ids)))
@@ -207,10 +317,15 @@ def main() -> None:
         action="store_true",
         help="同时清理 URL 为 example.com 的示例/测试导入数据（默认保留所有导入数据）",
     )
+    parser.add_argument(
+        "--include-test-artifacts",
+        action="store_true",
+        help="同时清理 pytest 残留：测试主体/测试负面词及其规则、临时导入任务、自动化备注工单",
+    )
     args = parser.parse_args()
     setup_logging("INFO")
     validate_runtime_config()
-    run(args.dry_run, args.include_sample_import)
+    run(args.dry_run, args.include_sample_import, args.include_test_artifacts)
 
 
 if __name__ == "__main__":
