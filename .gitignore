@@ -20,6 +20,7 @@ backend/_*.log
 backend/_*.txt
 backend/backend*.log
 frontend.log
+runtime.*.log
 
 # Node
 node_modules/
