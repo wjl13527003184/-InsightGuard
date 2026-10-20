@@ -256,6 +256,10 @@ def test_post_detail_and_propagation(client, admin_token):
     detail = client.get(f"{API}/posts/{post_id}", headers=headers).json()["data"]
     assert detail["id"] == post_id
     assert "orders" in detail and "alerts" in detail
+    if not detail.get("analysisMissing"):
+        # 详情抽屉依赖这些字段渲染五维得分与处置建议
+        assert "riskDimensions" in detail
+        assert "dispatchSuggestion" in detail
 
     propagation = client.get(f"{API}/posts/{post_id}/propagation", headers=headers)
     assert propagation.status_code == 200

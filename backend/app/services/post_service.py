@@ -351,6 +351,10 @@ def get_post_detail(db: Session, post_id: int) -> dict[str, Any]:
 
     post, analysis, dispatch_status, subject_word = row
     data = row_to_dict(post, analysis, dispatch_status, subject_word)
+    if analysis is not None:
+        # 详情需要打分明细（riskDimensions / signals / spreadScore / dispatchSuggestion）。
+        # 列表接口保持轻量，不把这些重字段塞进 row_to_dict。
+        data.update(analysis_service.analysis_to_dict(analysis))
     data["content"] = post.content
 
     data["orders"] = _detail_orders(db, post_id)
