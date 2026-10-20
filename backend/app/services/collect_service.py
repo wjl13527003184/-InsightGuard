@@ -357,25 +357,29 @@ def run_import_task(task_id: int, posts: list[RawPost], sense_level: int | None 
             raise
 
 
-def _filter_stale_posts(posts: list[RawPost]) -> tuple[list[RawPost], int]:
-    """按 COLLECT_MAX_AGE_DAYS 过滤过期采集结果。
+def _filter_adapter_posts(posts: list[RawPost]) -> tuple[list[RawPost], int, int]:
+    """采集结果入库前的两道过滤，返回 (保留, 无发布时间丢弃数, 过期丢弃数)。
 
-    搜索入口会混入多年前旧帖（实测百度搜出 2022 年微博、微博综合排序返回 2013 年内容），
-    旧帖入库会让「今日新增/趋势」被历史内容污染，也会把早已平息的争议重新推成预警。
-    只作用于采集适配器；导入数据的真实历史时间照常保留。
+    1. **发布时间必填**：采集数据缺发布时间时入库会被兜底成采集时间，导致详情页
+       「发布时间 = 入库时间」，趋势与预警口径同时被污染。采集适配器宁缺勿错，
+       没有真实发布时间就不入库（导入数据不受此限制，CSV 里没有时间列属正常）。
+    2. **新鲜度上限**：搜索入口普遍混入多年前旧帖（实测百度搜出 2022 年微博、
+       微博综合排序返回 2013 年内容），旧帖入库会把早已平息的争议重新推成预警。
     """
     limit = int(settings.COLLECT_MAX_AGE_DAYS)
-    if limit <= 0:
-        return posts, 0
-    threshold = now() - timedelta(days=limit)
+    threshold = now() - timedelta(days=limit) if limit > 0 else None
     kept: list[RawPost] = []
-    skipped = 0
+    dropped_no_time = 0
+    dropped_stale = 0
     for post in posts:
-        if post.publish_time is not None and post.publish_time < threshold:
-            skipped += 1
+        if post.publish_time is None:
+            dropped_no_time += 1
+            continue
+        if threshold is not None and post.publish_time < threshold:
+            dropped_stale += 1
             continue
         kept.append(post)
-    return kept, skipped
+    return kept, dropped_no_time, dropped_stale
 
 
 def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -390,17 +394,23 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
     posts = list(adapter.fetch(params or {}))
     cookie_expired = bool(getattr(adapter, "cookie_expired", False))
     fetched_raw = len(posts)
-    posts, skipped_stale = _filter_stale_posts(posts)
-    if skipped_stale:
+    posts, skipped_no_time, skipped_stale = _filter_adapter_posts(posts)
+    if skipped_no_time or skipped_stale:
         logger.info(
-            "采集结果按新鲜度过滤",
-            extra={"adapter": adapter_code, "fetchedRaw": fetched_raw, "skippedStale": skipped_stale},
+            "采集结果入库前过滤",
+            extra={
+                "adapter": adapter_code,
+                "fetchedRaw": fetched_raw,
+                "skippedNoTime": skipped_no_time,
+                "skippedStale": skipped_stale,
+            },
         )
     if not posts:
         return {
             "code": adapter_code,
             "started": True,
             "fetched": 0,
+            "skippedNoTime": skipped_no_time,
             "skippedStale": skipped_stale,
             "cookieExpired": cookie_expired,
         }
@@ -427,6 +437,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         "unmatched": stats.unmatched,
         "duplicated": stats.duplicated,
         "alerts": stats.alerts,
+        "skippedNoTime": skipped_no_time,
         "skippedStale": skipped_stale,
         "cookieExpired": cookie_expired,
     }
