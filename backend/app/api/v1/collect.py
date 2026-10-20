@@ -136,7 +136,9 @@ def run_adapter(
     user: Annotated[CurrentUser, Depends(require_permission("collect:import"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    result = collect_service.submit_adapter_fetch(code)
+    # 走带状态回写的入口：手动触发与调度器共用一套 last_run_at / last_status 语义，
+    # 否则「上次运行」永远停留在旧值。
+    result = collect_service.run_adapter_task(code)
     audit.record(
         db, module="collect", action="adapter:run", user=user, target_type="collect_adapter",
         target_id=code, after=result, request=request,
