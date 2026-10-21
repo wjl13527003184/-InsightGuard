@@ -382,6 +382,32 @@ def _filter_adapter_posts(posts: list[RawPost]) -> tuple[list[RawPost], int, int
     return kept, dropped_no_time, dropped_stale
 
 
+def _persist_adapter_accounts(adapter, adapter_code: str) -> int:
+    """适配器发现的「信源」幂等落库（当前仅微信账号）。
+
+    适配器只暴露 `pop_accounts()`，不直接写库，便于离线单测；这里任何异常
+    只记日志并返回 0，**绝不影响舆情入库主链路**（与「采集失败不阻塞入库」同原则）。
+    """
+    drain = getattr(adapter, "pop_accounts", None)
+    if not callable(drain):
+        return 0
+    try:
+        rows = drain() or []
+    except Exception:  # noqa: BLE001 - 采集信源异常不能拖垮采集任务
+        logger.exception("读取采集信源失败", extra={"adapter": adapter_code})
+        return 0
+    if not rows:
+        return 0
+    try:
+        from app.services.wechat_account_service import upsert_accounts
+
+        with session_scope() as db:
+            return upsert_accounts(db, rows)
+    except Exception:  # noqa: BLE001
+        logger.exception("采集信源落库失败（不影响舆情入库）", extra={"adapter": adapter_code})
+        return 0
+
+
 def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     """触发一次采集适配器抓取并入库（真实抓取见 app.services.adapters）。"""
     adapter = _ADAPTERS.get(adapter_code)
@@ -393,6 +419,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         }
     posts = list(adapter.fetch(params or {}))
     cookie_expired = bool(getattr(adapter, "cookie_expired", False))
+    accounts_saved = _persist_adapter_accounts(adapter, adapter_code)
     fetched_raw = len(posts)
     posts, skipped_no_time, skipped_stale = _filter_adapter_posts(posts)
     if skipped_no_time or skipped_stale:
@@ -410,6 +437,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
             "code": adapter_code,
             "started": True,
             "fetched": 0,
+            "accounts": accounts_saved,
             "skippedNoTime": skipped_no_time,
             "skippedStale": skipped_stale,
             "cookieExpired": cookie_expired,
@@ -433,6 +461,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         "started": True,
         "taskId": task_id,
         "fetched": len(posts),
+        "accounts": accounts_saved,
         "ingested": stats.inserted,
         "unmatched": stats.unmatched,
         "duplicated": stats.duplicated,

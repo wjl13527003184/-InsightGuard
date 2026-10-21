@@ -14,6 +14,7 @@ def register_all() -> list[str]:
     from app.services.adapters.baidu_news import BaiduNewsAdapter
     from app.services.adapters.bilibili import BilibiliAdapter
     from app.services.adapters.tieba import TiebaAdapter
+    from app.services.adapters.wechat import WeChatAdapter
     from app.services.adapters.weibo import WeiboAdapter
 
     registered: list[str] = []
@@ -22,6 +23,7 @@ def register_all() -> list[str]:
         TiebaAdapter(),
         BaiduNewsAdapter(),
         WeiboAdapter(),
+        WeChatAdapter(),
     ):
         collect_service.register_adapter(adapter)
         registered.append(adapter.code)

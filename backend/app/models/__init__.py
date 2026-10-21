@@ -46,6 +46,7 @@ from app.models.task import (
     ReportTask,
     YuqingStatDaily,
 )
+from app.models.wechat import WechatAccount
 
 __all__ = [
     "Base",
@@ -61,4 +62,6 @@ __all__ = [
     "AlertRule", "AlertRecord", "AlertSendLog", "DutyRoster", "DispatchOrder", "DispatchTimeline",
     # task
     "CollectTask", "ReportTask", "AnalysisTask", "YuqingStatDaily", "CollectAdapter",
+    # wechat
+    "WechatAccount",
 ]

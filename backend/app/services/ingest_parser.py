@@ -48,6 +48,10 @@ class RawPost:
     comments: int = 0
     shares: int = 0
     row_no: int = 0
+    # v1.18：内容形态与扩展字段。默认值保证导入/造数与既有适配器行为完全不变，
+    # 微信文章写 content_type="article"，阅读量/在看数等进 extra（落 yuqing_post.ext_json）。
+    content_type: str = "post"
+    extra: dict[str, Any] | None = None
 
 
 @dataclass

@@ -19,6 +19,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -60,6 +61,12 @@ class YuqingPost(EntityMixin, Base):
     matched_rule_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     matched_words: Mapped[str | None] = mapped_column(String(512), nullable=True, comment="命中的负面词，逗号分隔")
     source_type: Mapped[str] = mapped_column(String(16), default="import", nullable=False, comment="import/generate/adapter")
+    # v1.18：内容形态（post 帖子 / article 图文 / video 视频）。默认 post 保证存量数据口径不变，
+    # 微信文章写 article，供列表与统计分析区分「短内容」与「长图文」。
+    content_type: Mapped[str] = mapped_column(
+        String(16), default="post", server_default=text("'post'"), nullable=False,
+        comment="post/article/video",
+    )
     collect_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     dedup_hash: Mapped[str] = mapped_column(CHAR(40), nullable=False, comment="内容指纹，防重复导入")
 

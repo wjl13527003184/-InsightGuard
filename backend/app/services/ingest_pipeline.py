@@ -177,6 +177,8 @@ def _write_candidate(
         matched_rule_id=match.rule_id,
         matched_words=",".join(match.matched_words)[:512],
         source_type="import" if task is None or task.type == "import" else task.type,
+        content_type=(post.content_type or "post")[:16],
+        ext_json=post.extra or None,
         collect_task_id=task.id if task else None,
         dedup_hash=candidate.dedup_hash,
     )

@@ -116,6 +116,26 @@ class Settings(BaseSettings):
     # 直接入库会让预警与趋势分析被历史噪音污染；0 表示不限制。
     WEIBO_MAX_AGE_DAYS: int = 180
 
+    # ---------- 微信采集适配器（v1.18 增量）----------
+    # 只抓公开可见的搜索结果页，不破解签名、不识别验证码、不使用代理池；
+    # 命中验证码/登录跳转即熔断本轮并回写 last_status=failed。
+    # 通道：public_page（公开页低频抓取，P0 已实现）。official（自有号授权）/ thirdparty
+    # （持牌数据源）为预留取值，未实现时适配器只告警返回空，不静默降级。
+    WECHAT_PROVIDER: str = "public_page"
+    # 可选：浏览器访问搜索页后复制的完整 Cookie。留空为游客态（结果更少、更易触发验证码）。
+    WECHAT_COOKIE: str = ""
+    # 搜索页对频率极敏感，默认 6s/请求；单轮控制在十余次请求以内
+    WECHAT_REQUEST_INTERVAL_SECONDS: float = 6.0
+    # 请求间随机抖动上限（秒），避免固定节奏
+    WECHAT_REQUEST_JITTER_SECONDS: float = 1.5
+    WECHAT_MAX_PAGES: int = 2
+    # 是否进文章详情页取正文（会翻倍请求量）；关闭时用搜索结果摘要当正文
+    WECHAT_FETCH_DETAIL: bool = True
+    # 单轮最多抓取多少篇正文，防止一次采集把配额打满
+    WECHAT_DETAIL_MAX_PER_RUN: int = 8
+    # 单轮请求硬上限（含搜索页与详情页）：超限即停止本轮，作为熔断保护
+    WECHAT_MAX_REQUESTS_PER_RUN: int = 40
+
     # ---------- LLM（DeepSeek）----------
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com"
