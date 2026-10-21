@@ -51,7 +51,7 @@ ARTICLE_LIST_HTML = """
       <p class="txt-info" id="sogou_vr_11002601_summary_0">
         有学生反映学校<em>强制</em>实习且不留宿，希望学校回应。</p>
       <div class="s-p">
-        <a class="account" target="_blank" href="javascript:void(0);">校园观察</a>
+        <span class="all-time-y2">校园观察</span>
         <span class="s2"><script>document.write(timeConvert('1697000000'))</script></span>
       </div>
     </div>
@@ -148,6 +148,14 @@ def test_same_article_with_different_tracking_has_same_key() -> None:
     base = "https://mp.weixin.qq.com/s?__biz=MzA5&mid=1&idx=1&sn=x"
     shared = base + "&chksm=aaa&scene=21"
     assert article_key(normalize_article_url(base)) == article_key(normalize_article_url(shared))
+
+
+def test_sogou_link_keeps_only_token() -> None:
+    raw = (
+        "https://weixin.sogou.com/link?url=dn9a_TOKEN&type=2"
+        "&query=%E5%B9%BF%E4%B8%9C&token=AAAA"
+    )
+    assert normalize_article_url(raw) == "https://weixin.sogou.com/link?url=dn9a_TOKEN"
 
 
 # ---------------------------------------------------------------- 时间与计数
@@ -421,3 +429,46 @@ def test_adapter_fuses_on_captcha(monkeypatch) -> None:
     assert posts == []
     assert adapter.cookie_expired is True  # 供 collect_service 回写 last_status=failed
     assert adapter.provider.calls == 1     # 熔断后不再请求
+
+
+class ArticleOnlyProvider(FakeProvider):
+    """只支持文章的通道（对应公开页通道实测拿不到公众号账号）。"""
+
+    supports = {CONTENT_ARTICLE}
+
+
+def test_adapter_skips_content_types_unsupported_by_provider(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "WECHAT_FETCH_DETAIL", False, raising=False)
+    articles = parse_search_page(ARTICLE_LIST_HTML, CONTENT_ARTICLE)
+    adapter = _adapter_with(ArticleOnlyProvider(articles))
+
+    posts = adapter.fetch({
+        "keywords": ["白云学院"],
+        "contentTypes": ["article", "account"],
+        "fetchDetail": False,
+    })
+
+    assert len(posts) == 2
+    # 账号请求未被发出（否则会把「入口不可用」伪装成「没有账号」）
+    assert adapter.provider.calls == 1
+    assert adapter.pop_accounts() == []
+
+
+def test_adapter_detail_blocked_keeps_list_results(monkeypatch) -> None:
+    """详情页被拦截时只停止抓正文，列表结果仍用摘要入库，且不标记整轮失败。"""
+    monkeypatch.setattr(settings, "WECHAT_FETCH_DETAIL", True, raising=False)
+    articles = parse_search_page(ARTICLE_LIST_HTML, CONTENT_ARTICLE)
+
+    class BlockingDetailProvider(FakeProvider):
+        def detail(self, item):
+            raise ProviderBlocked("正文页跳反爬验证页")
+
+    adapter = _adapter_with(BlockingDetailProvider(articles))
+
+    posts = adapter.fetch({"keywords": ["白云学院"], "contentTypes": ["article"]})
+
+    assert len(posts) == 2
+    assert all(post.content for post in posts)   # 摘要兜底为正文
+    assert adapter.detail_blocked is True
+    assert adapter.cookie_expired is False       # 不误报整轮失败
+    assert adapter.provider.calls == 1           # 详情被拦后不再尝试

@@ -62,6 +62,8 @@ class WeChatAdapter(BaseAdapter):
         super().__init__()
         #: 供 collect_service 回写 last_status=failed（与 weibo 适配器同一语义）
         self.cookie_expired = False
+        #: 正文详情页被拦截：只停止抓正文，不影响列表结果入库，也不标记整轮失败
+        self.detail_blocked = False
         self.provider = build_provider()
         self.quota = Quota(int(settings.WECHAT_MAX_REQUESTS_PER_RUN))
         self._accounts: dict[str, dict[str, Any]] = {}
@@ -83,6 +85,7 @@ class WeChatAdapter(BaseAdapter):
     def fetch(self, params: dict[str, Any] | None = None) -> list[RawPost]:
         params = params or {}
         self.cookie_expired = False
+        self.detail_blocked = False
         self._accounts = {}
         self.quota = Quota(int(settings.WECHAT_MAX_REQUESTS_PER_RUN))
 
@@ -97,6 +100,9 @@ class WeChatAdapter(BaseAdapter):
         pages = self.max_pages(params)
         queries = self.limited_queries(params)
         content_types = self._content_types(params)
+        if not content_types:
+            self.warn("当前通道无可采集的内容类型，本轮跳过")
+            return []
         fetch_detail = bool(params.get("fetchDetail", settings.WECHAT_FETCH_DETAIL))
         detail_budget = max(
             0, int(params.get("detailMaxPerRun") or settings.WECHAT_DETAIL_MAX_PER_RUN)
@@ -148,7 +154,7 @@ class WeChatAdapter(BaseAdapter):
                             continue
                         seen_articles.add(key)
 
-                        if fetch_detail and detail_budget > 0 and item.url:
+                        if fetch_detail and detail_budget > 0 and item.url and not self.detail_blocked:
                             if not self.quota.consume():
                                 stats["quotaExhausted"] = True
                                 break
@@ -159,8 +165,13 @@ class WeChatAdapter(BaseAdapter):
                                     item = enriched
                                     stats["details"] += 1
                             except ProviderBlocked as exc:
-                                self._mark_blocked(str(exc))
-                                break
+                                # 详情页被拦截不影响列表结果：停止抓正文，继续用摘要入库。
+                                # 此时不置 cookie_expired，避免把「正文不可得」误报成整轮失败。
+                                self.detail_blocked = True
+                                self.warn(
+                                    "正文详情页被拦截，已停止本轮抓正文（列表结果继续用摘要）",
+                                    error=str(exc)[:120],
+                                )
                             except ProviderUnavailable as exc:
                                 self.warn(
                                     "微信正文抓取失败，降级用摘要",
@@ -192,6 +203,7 @@ class WeChatAdapter(BaseAdapter):
                 "accounts": stats["accounts"],
                 "requestsUsed": self.quota.used,
                 "quotaExhausted": stats["quotaExhausted"],
+                "detailBlocked": self.detail_blocked,
                 "cookieExpired": self.cookie_expired,
             },
         )
@@ -200,13 +212,27 @@ class WeChatAdapter(BaseAdapter):
     # ---------------------------------------------------------------- 内部
 
     def _content_types(self, params: dict[str, Any]) -> list[str]:
+        """内容类型 = 请求值（或默认值）∩ 当前通道 `supports`。
+
+        通道能力必须参与过滤：公开页通道实测拿不到公众号账号，若仍发账号请求，
+        只会得到空结果并把「入口不可用」伪装成「该关键词没有账号」。
+        """
         requested = params.get("contentTypes")
-        if isinstance(requested, list) and requested:
-            chosen = [str(item).strip() for item in requested]
+        explicit = isinstance(requested, list) and bool(requested)
+        if explicit:
+            chosen = [str(item).strip() for item in requested if str(item).strip()]
             valid = [item for item in chosen if item in SUPPORTED_CONTENT_TYPES]
-            if valid:
-                return valid
-        return [item for item in DEFAULT_CONTENT_TYPES if item in SUPPORTED_CONTENT_TYPES]
+            if not valid:
+                valid = [item for item in DEFAULT_CONTENT_TYPES if item in SUPPORTED_CONTENT_TYPES]
+        else:
+            valid = [item for item in DEFAULT_CONTENT_TYPES if item in SUPPORTED_CONTENT_TYPES]
+
+        supported = set(getattr(self.provider, "supports", set()) or set())
+        usable = [item for item in valid if item in supported]
+        skipped = [item for item in valid if item not in supported]
+        if skipped and explicit:
+            self.warn("当前通道不支持以下内容类型，已跳过", contentTypes=skipped)
+        return usable
 
     def _stopped(self) -> bool:
         return self.cookie_expired or self.quota.exhausted

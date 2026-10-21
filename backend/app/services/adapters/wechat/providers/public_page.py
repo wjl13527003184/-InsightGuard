@@ -52,7 +52,10 @@ class PublicPageProvider:
     """公开搜索结果页通道。"""
 
     code = "public_page"
-    supports = {CONTENT_ARTICLE, CONTENT_ACCOUNT}
+    #: 实测（2026-10-21）：公众号搜索入口 `type=1` 对任意关键词都返回
+    #: 「暂无相关的官方认证订阅号」空结果页（央视新闻 / 人民日报 同样为空），
+    #: 因此本通道只声明支持文章；账号采集需等 official / thirdparty 通道。
+    supports = {CONTENT_ARTICLE}
 
     def __init__(
         self,
@@ -80,6 +83,9 @@ class PublicPageProvider:
     # ---------------------------------------------------------------- 协议
 
     def search(self, keyword: str, content_type: str, page: int) -> SearchPage:
+        if content_type not in self.supports:
+            # 防御：上层已按 supports 过滤，这里再兜一层，避免把空结果误当「无内容」
+            return SearchPage(items=[], page=page, has_more=False)
         params = {
             "type": "1" if content_type == CONTENT_ACCOUNT else "2",
             "query": keyword,

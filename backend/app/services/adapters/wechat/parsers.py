@@ -41,6 +41,10 @@ _SUMMARY_RE = re.compile(
     r'<p[^>]*class="[^"]*(?:txt-info|summary)[^"]*"[^>]*>(.*?)</p>', re.S
 )
 _ACCOUNT_LINK_RE = re.compile(r'<a[^>]*class="[^"]*account[^"]*"[^>]*>(.*?)</a>', re.S)
+#: 实测条目结构：来源公众号名在 `<span class="all-time-y2">`（不是 <a class="account">）
+_SOURCE_RE = re.compile(
+    r'<span[^>]*class="[^"]*(?:all-time-y2|account)[^"]*"[^>]*>(.*?)</span>', re.S
+)
 _ALIAS_RE = re.compile(r'<p[^>]*class="[^"]*tit[^"]*"[^>]*>(.*?)</p>', re.S)
 _DESC_RE = re.compile(r"<dd[^>]*>(.*?)</dd>", re.S)
 _EPOCH_CALL_RE = re.compile(r"timeConvert\(\s*['\"]?(\d{9,13})['\"]?\s*\)")
@@ -88,6 +92,12 @@ def normalize_article_url(url: str | None) -> str:
 
     parsed = urlparse(raw)
     host = (parsed.netloc or "").lower()
+    if host.endswith("weixin.sogou.com") and parsed.path.startswith("/link"):
+        # 搜狗跳转链只保留文章 token（url 参数），丢掉 type/query/token 等冗余参数：
+        # 这些参数会把链接撑到 500+ 字符，逼近 yuqing_post.url 的 512 上限
+        token = (parse_qs(parsed.query).get("url") or [""])[0]
+        if token:
+            return f"https://weixin.sogou.com/link?url={token}"
     if host.endswith("mp.weixin.qq.com"):
         params = parse_qs(parsed.query)
         kept = [(key, params[key][0]) for key in _KEEP_QUERY if params.get(key)]
@@ -248,7 +258,8 @@ def _parse_article_block(block: str, *, base: datetime | None) -> SearchItem | N
         return None
 
     summary = _first_text(_SUMMARY_RE, block)
-    account = _first_text(_ACCOUNT_LINK_RE, block)
+    # 实测（2026-10-21）：公众号名在 `span.all-time-y2`；旧结构才是 `a.account`
+    account = _first_text(_SOURCE_RE, block) or _first_text(_ACCOUNT_LINK_RE, block)
     biz = biz_from_url(url)
     extra: dict[str, Any] = {}
     if summary:

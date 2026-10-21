@@ -129,8 +129,10 @@ class Settings(BaseSettings):
     # 请求间随机抖动上限（秒），避免固定节奏
     WECHAT_REQUEST_JITTER_SECONDS: float = 1.5
     WECHAT_MAX_PAGES: int = 2
-    # 是否进文章详情页取正文（会翻倍请求量）；关闭时用搜索结果摘要当正文
-    WECHAT_FETCH_DETAIL: bool = True
+    # 是否进文章详情页取正文。实测（2026-10-21）搜狗跳转链 `/link?url=...` 会跳
+    # 反爬验证页，且点击时由前端 JS 追加 `k`/`h` 参数——复现该逻辑属于绕过反爬，
+    # 故默认关闭，正文降级为搜索结果摘要（匹配与打分仍可用）。
+    WECHAT_FETCH_DETAIL: bool = False
     # 单轮最多抓取多少篇正文，防止一次采集把配额打满
     WECHAT_DETAIL_MAX_PER_RUN: int = 8
     # 单轮请求硬上限（含搜索页与详情页）：超限即停止本轮，作为熔断保护

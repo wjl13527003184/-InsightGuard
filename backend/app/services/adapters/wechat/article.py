@@ -24,6 +24,8 @@ MAX_TITLE = 512
 MAX_AUTHOR = 128
 MAX_CONTENT = 5000
 MAX_SUMMARY = 300
+#: 与 yuqing_post.url 列宽一致；超长会在严格模式下触发 DataError 并回滚整批
+MAX_URL = 512
 
 
 def apply_detail(item: SearchItem, detail: dict[str, Any] | None) -> SearchItem:
@@ -78,13 +80,19 @@ def to_raw_post(item: SearchItem) -> RawPost | None:
         extra["watchCount"] = int(metrics["watchCount"])
     extra = {key: value for key, value in extra.items() if value not in (None, "", [], {})}
 
+    url = (item.url or "").strip()
+    if url and len(url) > MAX_URL:
+        # 兜底：URL 超列宽会让整批入库报 DataError，完整链接留在 ext_json 便于追溯
+        extra["fullUrl"] = url
+        url = url[:MAX_URL]
+
     return RawPost(
         title=mask_text(clean_html(item.title))[:MAX_TITLE],
         content=mask_text(body)[:MAX_CONTENT],
         author=(mask_text(clean_html(item.author))[:MAX_AUTHOR] or None),
         author_id=item.author_id or None,
         platform_code=PLATFORM_CODE,
-        url=item.url or None,
+        url=url or None,
         publish_time=item.publish_time,
         likes=max(0, int(metrics.get("likeCount", 0))),
         comments=max(0, int(metrics.get("commentCount", 0))),
