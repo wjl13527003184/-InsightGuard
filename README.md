@@ -94,6 +94,10 @@ npm --prefix frontend install && npm --prefix frontend run dev  # 或双击 star
 
 > 首次登录后请在「个人中心」修改密码。非 dev 环境下 `DEMO_SEED_PASSWORD` 与 `DB_PASSWORD`、
 > `SECRET_KEY` 若仍为弱口令/占位值，应用会在启动期直接报错退出。
+>
+> **登录验证码（v1.20）**：登录页需输入服务端生成的 4 位图形验证码（默认 120 秒内有效、校验通过即作废、
+> 单张错误 5 次作废）。看不清点击图片换一张；登录失败后会自动换一张。验证码由 `GET /api/v1/auth/captcha`
+> 发放（返回 `captchaId` + PNG data URI），答案不下发；获取接口按 IP（10 次/分钟）与账号（6 次/分钟）限流。
 
 ---
 
@@ -205,7 +209,7 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 | --- | --- |
 | `init_db.py` | 建库 + 建表 + 种子（角色/权限/用户/字典/关键词/预警规则/值班表），幂等；`--with-demo N` 附带造数 |
 | `fix_stuck_tasks.py` | 清理进程重启后滞留的 `queued`/`running` 任务 |
-| `smoke_test.py` | 冒烟测试：启动服务后依次调用关键接口 |
+| `smoke_test.py` | 冒烟测试：启动服务后依次调用关键接口（脚本自启的临时服务关闭验证码以便自动登录；若连到已在运行且开启验证码的服务，会提示先临时设 `CAPTCHA_ENABLED=false`） |
 | `reset_alert_rules.py` | 恢复分级预警规则为默认口径（50/70/90） |
 | `seed_baiyun_keywords.py` | 幂等写入「广东白云学院」主题词、来源字典与适配器登记 |
 | `clear_demo_data.py` | 清除 `source_type='generate'` 模拟舆情及衍生数据；`--include-sample-import` 连带 `example.com` 示例导入、`--include-test-artifacts` 连带 pytest 残留（测试主体/测试负面词/规则/临时导入任务/自动化工单）；支持 `--dry-run` |
@@ -230,6 +234,9 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 | `SECRET_KEY` | 空（占位） | **生产必须修改**：用于 JWT 签名与模型密钥加密存储；非 dev 环境留空/占位则拒绝启动 |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` / `REFRESH_TOKEN_EXPIRE_MINUTES` | 120 / 10080 | 令牌有效期 |
 | `LOGIN_MAX_FAIL` / `LOGIN_LOCK_MINUTES` / `LOGIN_RATE_LIMIT_PER_MINUTE` | 5 / 15 / 10 | 登录失败锁定与限流 |
+| `CAPTCHA_ENABLED` / `CAPTCHA_LENGTH` / `CAPTCHA_TTL_SECONDS` / `CAPTCHA_MAX_VERIFY_ATTEMPTS` | true / 4 / 120 / 5 | 登录图形验证码开关、字符数、有效期与单张错误次数上限（**默认开启**；置 false 时接口返回 `enabled=false` 且登录不校验，仅用于测试与应急停用） |
+| `CAPTCHA_IP_LIMIT_PER_MINUTE` / `CAPTCHA_ACCOUNT_LIMIT_PER_MINUTE` | 10 / 6 | 验证码获取频率限制（同 IP / 同账号每分钟次数），存储为进程内滑动窗口 |
+| `CAPTCHA_IMAGE_WIDTH` / `CAPTCHA_IMAGE_HEIGHT` | 140 / 48 | 验证码图片尺寸（像素） |
 | `DEMO_SEED_PASSWORD` | `admin123` | 演示账号播种口令（**生产必须修改**） |
 | `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL` | 空 / api.deepseek.com / deepseek-chat | 留空即进入纯规则模式，界面显示「AI 增强未启用」 |
 | `LLM_TIMEOUT_SECONDS` / `LLM_MAX_RETRY` / `LLM_CIRCUIT_FAIL_THRESHOLD` / `LLM_CIRCUIT_OPEN_SECONDS` | 10 / 2 / 5 / 60 | LLM 超时、重试与熔断 |
@@ -254,6 +261,7 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 
 - 不实现真实全网爬虫与反爬突破，采集适配器仅覆盖「公开搜索结果」的低频抓取；小红书/抖音为占位登记（网页端数据依赖 `x-s` / `__ac_signature` 签名，属反爬突破）。B站未登录时受风控、贴吧当前网络不可达、百度高频请求间歇性触发安全验证、微博登录态高频搜索会限流，均为优雅降级（告警 + 返回空结果）。
 - 微博登录态 Cookie 有有效期（当前约 2026-11 中旬到期），过期后适配器 `last_status` 转 `failed` 并在日志/前端提示更新 `WEIBO_COOKIE`；建议使用独立的采集小号，低频（单轮 ≤ 4 个查询、间隔 5s）运行。
+- 登录验证码与登录限流均使用进程内存储（未接 Redis）：服务重启后已发放的验证码立即失效（用户重新获取即可）；多实例/水平扩容部署必须把两者迁移到 Redis，否则 A 实例发放的验证码在 B 实例校验必然失败。
 - 搜索入口普遍会混入旧帖：百度能搜出 2022 年的微博、微博综合排序能返回 2013 年内容。本项目把 `COLLECT_MAX_AGE_DAYS` / `WEIBO_MAX_AGE_DAYS` 设为 0（不限制），旧帖也会入库，靠列表与详情页的「发布时间 / 入库时间」两列区分；同时**采集结果必须带发布时间**（缺时间直接丢弃，绝不用入库时间兜底），因此「抓取数」通常远大于「入库数」，`skippedNoTime` / `skippedStale` 会在日志与采集返回体中给出明细。
 - 全系统时间口径统一为 `Asia/Shanghai`（`settings.TIMEZONE`，`timeutil.now()` 返回 naive 北京时间，MySQL 列为 `DATETIME` 不做时区转换）：**发布时间**指原文链接中文章的发布时间，**入库时间**指该条舆情进入本系统的时间，两者都是北京时间但语义不同，旧帖会出现明显差异。
 - 不接入真实短信与电话外呼网关：模拟发送同样落库并标记 `isSimulated`，SMTP 配置后邮件可真实发送。

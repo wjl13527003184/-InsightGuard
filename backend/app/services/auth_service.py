@@ -24,7 +24,7 @@ from app.core.security import (
 )
 from app.core.timeutil import now
 from app.models.system import SysPermission, SysUser
-from app.services import audit
+from app.services import audit, captcha_service
 
 logger = get_logger(__name__)
 
@@ -61,8 +61,22 @@ def _token_payload(user: SysUser) -> dict[str, Any]:
     }
 
 
-def login(db: Session, username: str, password: str, request: Request | None = None) -> dict[str, Any]:
+def login(
+    db: Session,
+    username: str,
+    password: str,
+    request: Request | None = None,
+    *,
+    captcha_id: str | None = None,
+    captcha_code: str | None = None,
+) -> dict[str, Any]:
     ip = client_ip(request) if request else "-"
+    # v1.20：验证码先于账号密码校验，避免用错误口令探测账号是否存在
+    try:
+        captcha_service.verify(captcha_id, captcha_code, ip=ip, username=username)
+    except E.BizError as exc:
+        logger.warning("登录验证码校验未通过", extra={"ip": ip, "username": username, "reason": exc.message})
+        raise
     _check_rate_limit(ip)
 
     user = db.execute(

@@ -42,8 +42,13 @@ export const useUserStore = defineStore('user', {
       return codes.some((item) => this.permissions.has(item))
     },
 
-    async login(username: string, password: string) {
-      const data = await authApi.login({ username, password })
+    /** 登录：验证码由页面获取并随账号密码一并提交（v1.20） */
+    async login(
+      username: string,
+      password: string,
+      captcha?: { captchaId?: string; captchaCode?: string },
+    ) {
+      const data = await authApi.login({ username, password, ...captcha })
       setTokens(data.accessToken, data.refreshToken)
       this.token = data.accessToken
       await this.loadProfile()

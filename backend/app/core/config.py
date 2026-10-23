@@ -71,6 +71,23 @@ class Settings(BaseSettings):
     LOGIN_LOCK_MINUTES: int = 15
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 10
 
+    # ---------- 登录验证码（v1.20 增量）----------
+    # 默认开启；置 false 时 `GET /auth/captcha` 返回 enabled=false、登录不校验，
+    # 仅用于自动化测试与紧急停用（停用会削弱暴力破解防护，生产环境不应关闭）。
+    CAPTCHA_ENABLED: bool = True
+    # 验证码字符数（去掉了 0/O/1/I/L 等易混淆字符，统一大写）
+    CAPTCHA_LENGTH: int = 4
+    # 有效期（秒）：过期必须重新获取
+    CAPTCHA_TTL_SECONDS: int = 120
+    # 单张验证码允许的错误次数，达到上限即作废（防止枚举）
+    CAPTCHA_MAX_VERIFY_ATTEMPTS: int = 5
+    # 获取频率限制：同一 IP / 同一账号每分钟最多获取次数
+    CAPTCHA_IP_LIMIT_PER_MINUTE: int = 10
+    CAPTCHA_ACCOUNT_LIMIT_PER_MINUTE: int = 6
+    # 图片尺寸（像素），默认 140×48，兼顾清晰度与移动端宽度
+    CAPTCHA_IMAGE_WIDTH: int = 140
+    CAPTCHA_IMAGE_HEIGHT: int = 48
+
     # 演示/测试数据初始化口令：`scripts/init_db.py` 播种账号与 `tests/conftest.py` 登录
     # 共用此一处定义。部署前必须在 .env 覆盖；非 dev 环境为弱口令时拒绝启动。
     DEMO_SEED_PASSWORD: str = "admin123"

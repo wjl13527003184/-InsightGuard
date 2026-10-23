@@ -35,6 +35,19 @@ if "test" not in (settings.DB_NAME or "").lower():  # pragma: no cover - 仅提�
     )
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _captcha_disabled() -> Any:
+    """自动化用例默认关闭图形验证码。
+
+    PNG 里的答案无法被用例可靠读取（也不应为此开后门接口），因此登录类用例统一豁免；
+    验证码本身的行为由 `tests/test_captcha.py` 用 fixture 显式开启后覆盖。
+    """
+    previous = settings.CAPTCHA_ENABLED
+    settings.CAPTCHA_ENABLED = False
+    yield
+    settings.CAPTCHA_ENABLED = previous
+
+
 @pytest.fixture(scope="session")
 def client() -> TestClient:
     return TestClient(app)

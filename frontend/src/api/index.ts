@@ -32,8 +32,29 @@ export interface MenuNode {
   children: MenuNode[]
 }
 
+export interface CaptchaData {
+  /** 后端是否启用验证码；false 时前端隐藏验证码输入项（测试/应急停用场景） */
+  enabled: boolean
+  captchaId: string
+  /** PNG data URI，形如 data:image/png;base64,... */
+  image: string
+  /** 有效期（秒） */
+  expiresIn: number
+  /** 单张验证码允许的错误次数 */
+  maxAttempts: number
+}
+
+export interface LoginPayload {
+  username: string
+  password: string
+  captchaId?: string
+  captchaCode?: string
+}
+
 export const authApi = {
-  login: (payload: { username: string; password: string }) =>
+  captcha: (username?: string) =>
+    request<CaptchaData>({ url: '/auth/captcha', method: 'GET', params: username ? { username } : undefined }),
+  login: (payload: LoginPayload) =>
     request<{ accessToken: string; refreshToken: string; user: Dict }>({
       url: '/auth/login',
       method: 'POST',

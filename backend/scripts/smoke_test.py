@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -59,11 +60,16 @@ def wait_ready(client: httpx.Client, timeout: float = 45.0) -> bool:
 def main() -> int:
     log_path = BACKEND_DIR / "_server_smoke.log"
     log_file = open(log_path, "w", encoding="utf-8")  # noqa: SIM115 - 进程生命周期内持有
+    # v1.20：脚本无法识别图形验证码，故仅在「由本脚本自启的临时服务」上关闭验证码；
+    # 日常运行的服务保持默认开启，生产安全口径不受影响。
+    env = dict(os.environ)
+    env.setdefault("CAPTCHA_ENABLED", "false")
     process = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000"],
         cwd=str(BACKEND_DIR),
         stdout=log_file,
         stderr=subprocess.STDOUT,
+        env=env,
     )
     failures: list[str] = []
     try:
@@ -74,7 +80,14 @@ def main() -> int:
             print("[OK]   服务已就绪:", BASE)
 
             login = client.post(f"{API}/auth/login", json={"username": "admin", "password": "admin123"})
-            token = login.json()["data"]["accessToken"]
+            login_body = login.json()
+            if login_body.get("code") != 0:
+                print(f"[FAIL] 登录失败 HTTP {login.status_code} {login_body.get('message')}")
+                print("       若连到的是已在运行且启用验证码的服务，请临时设置 CAPTCHA_ENABLED=false 后重跑；")
+                print("       由本脚本自启的临时服务默认关闭验证码。")
+                failures.append(f"登录 -> {login_body.get('message')}")
+                return 1
+            token = login_body["data"]["accessToken"]
             headers = {"Authorization": f"Bearer {token}"}
 
             for method, url, label in STEPS:

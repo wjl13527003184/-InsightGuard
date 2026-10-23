@@ -5,7 +5,7 @@ setlocal
 cd /d "%~dp0backend"
 
 echo [1/2] 检查依赖...
-python -c "import fastapi, sqlalchemy, pymysql, jieba, openpyxl, reportlab" 2>nul
+python -c "import fastapi, sqlalchemy, pymysql, jieba, openpyxl, reportlab, PIL" 2>nul
 if errorlevel 1 (
   echo     缺少依赖，正在安装 requirements.txt ...
   python -m pip install -r requirements.txt

@@ -13,6 +13,9 @@ class Err:
     PARAM_INVALID = 40001
     PARAM_MISSING = 40002
     RANGE_INVALID = 40003
+    CAPTCHA_REQUIRED = 40004
+    CAPTCHA_INVALID = 40005
+    CAPTCHA_EXPIRED = 40006
 
     AUTH_FAILED = 40101
     TOKEN_INVALID = 40102
@@ -73,6 +76,18 @@ def range_invalid(message: str = "区间参数不合法") -> BizError:
 
 def auth_failed(message: str = "账号或密码错误") -> BizError:
     return BizError(message, Err.AUTH_FAILED, 401)
+
+
+def captcha_required(message: str = "请输入验证码") -> BizError:
+    return BizError(message, Err.CAPTCHA_REQUIRED, 400)
+
+
+def captcha_invalid(message: str = "验证码错误，请重新输入") -> BizError:
+    return BizError(message, Err.CAPTCHA_INVALID, 400)
+
+
+def captcha_expired(message: str = "验证码已过期，请重新获取") -> BizError:
+    return BizError(message, Err.CAPTCHA_EXPIRED, 400)
 
 
 def token_expired(message: str = "登录状态已过期，请重新登录") -> BizError:

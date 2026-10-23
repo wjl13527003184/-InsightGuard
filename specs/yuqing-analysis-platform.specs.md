@@ -1,8 +1,8 @@
 # yuqing-analysis-platform 规约（Spec）
 
-- **版本**：v1.19
+- **版本**：v1.20
 - **状态**：已生效
-- **最后更新**：2026-10-21
+- **最后更新**：2026-10-23
 - **来源**：原始需求「参考舆情监控系统-完整说明书，开发一个功能完善的舆情分析后台系统，数据库 127.0.0.1/root/123456/yuqingfenxi，包含采集接入、实时监控预警、情感分析、热点聚类、传播路径与影响力、趋势可视化、关键词与语义搜索、多维统计报表、用户权限与角色管理、操作日志与审计、系统配置与阈值、数据导出与报告生成；界面含数据看板、监控列表、分析详情、预警中心、报表中心、系统管理；响应式多终端；表结构预留扩展字段。」
 - **过程产物**：结构化提示词见 `specs/_structured-prompt-draft.md`；三轮评审建议 R-01～R-27 已全部采纳。
 
@@ -49,7 +49,7 @@
 
 | 编号 | 需求描述 | 优先级 | 来源 |
 | --- | --- | --- | --- |
-| FR-001 | 用户可以使用账号密码登录，系统签发 JWT，并在每次请求校验账号 `status` 与 token 有效性 | Must | 原始需求 M1 |
+| FR-001 | 用户可以使用账号密码登录，系统签发 JWT，并在每次请求校验账号 `status` 与 token 有效性；**v1.20 增量**：登录前须通过服务端生成的图形验证码（有效期、一次性、错误次数上限、按 IP 与账号双维度限流），验证码缺失/错误/过期时阻止登录并给出明确提示 | Must | 原始需求 M1；v1.20 增量 |
 | FR-002 | 系统按角色控制菜单与接口访问（接口级 RBAC 鉴权），并支持一人多角色 | Must | 原始需求 M1 / 评审建议 R-13 |
 | FR-003 | 用户可以上传 Excel/CSV 导入舆情数据，系统自动探测编码（UTF-8/GBK），校验必填列并返回逐行错误明细（行号 + 列名 + 原因） | Must | 原始需求 M2 / R-21 |
 | FR-004 | 系统对导入文件设置大小与行数上限，超过阈值时返回可读提示并自动转为异步任务，用户可查询进度、成功/失败/剩余条数 | Must | 原始需求 M2 / R-10 |
@@ -172,7 +172,8 @@
 
 | 接口 | 输入 | 输出 | 异常 |
 | --- | --- | --- | --- |
-| `POST /auth/login` | username, password | accessToken, refreshToken, user, roles, permissions | 401 账号或密码错误；403 账号禁用；423 账号锁定；429 登录过于频繁 |
+| `GET /auth/captcha` | username（可选，用于同账号维度限流） | enabled, captchaId, image（PNG data URI）, expiresIn, maxAttempts | 429 验证码获取过于频繁；`CAPTCHA_ENABLED=false` 时返回 `enabled=false` |
+| `POST /auth/login` | username, password, captchaId, captchaCode（后两项 v1.20 新增，开启验证码时必填） | accessToken, refreshToken, user, roles, permissions | 400 验证码缺失(40004)/错误或已失效(40005)/过期(40006)；401 账号或密码错误；403 账号禁用；423 账号锁定；429 登录过于频繁 |
 | `POST /auth/refresh` | refreshToken | 新 accessToken | 401 refresh 过期/失效 |
 | `GET /auth/me` | — | 用户信息 + 菜单树 + 权限码列表 | 401 未登录/账号已禁用 |
 | `GET/POST/PUT/DELETE /keywords/subjects` | word, alias, category, senseLevel, isEnabled, version | 主体词对象 | 409 word 重复；409 乐观锁冲突；409 已被规则引用不可删 |
@@ -259,6 +260,7 @@
 | NFR-018 | 可维护性 | 数据库变更由 Alembic 迁移管理，附带初始化种子数据脚本 | 迁移回滚演练 |
 | NFR-019 | 时区一致性 | 全系统统一 `Asia/Shanghai`；统计区间左闭右开 | 边界用例 |
 | NFR-020 | 吞吐 | 单机支持 200 并发查询，错误率 < 1% | 压测脚本 |
+| NFR-021 | 安全 | 登录图形验证码由服务端生成与校验，答案不出接口；有效期默认 120s、校验通过即一次性作废、单张错误次数达上限作废；获取接口按 IP（10 次/分钟）与账号（6 次/分钟）双维度限流 | 接口测试 + 代码审查 |
 
 ## 8. 边界与异常
 
@@ -297,6 +299,10 @@
 | EDGE-031 | 导出结果集超过上限（默认 20 万行） | 拒绝并提示收窄筛选条件后重试 | 评审建议 B-10 |
 | EDGE-032 | 报表文件已过保留期被清理 | 410 并提示重新生成 | 评审建议 R-14 |
 | EDGE-033 | 处置人尝试查看非本人且非本部门的工单 | 403 并记录越权审计日志 | 评审建议 R-13 |
+| EDGE-034 | 登录请求缺失验证码 / 验证码为空 | 400（40004）并提示「请输入验证码」，不校验账号密码、不累加登录失败次数 | v1.20 新增 |
+| EDGE-035 | 同一个 `captchaId` 二次提交（已校验通过） | 400（40005）并提示「验证码已失效，请重新获取」，登录不通过（一次性使用） | v1.20 新增 |
+| EDGE-036 | 验证码超过有效期（默认 120 秒） | 400（40006）并提示「验证码已过期，请重新获取」；前端到期自动换一张 | v1.20 新增 |
+| EDGE-037 | 同一 IP 或同一账号短时间内高频请求验证码 | 429（42901）并提示获取过于频繁；已发放的验证码仍可正常完成一次登录 | v1.20 新增 |
 
 ## 9. 验收标准
 
@@ -315,6 +321,7 @@
 - **AC-013**（对应 FR-038/FR-039/FR-041/NFR-008）：Given 管理员配置了短信与 SMTP 密钥，When 查询配置接口与操作日志，Then 密钥字段为掩码，日志中无明文密钥与手机号。
 - **AC-014**（对应 FR-051/EDGE-016～EDGE-019）：Given 数据库为空且未配置关键词，When 打开看板与导入数据，Then 看板展示空态占位而非报错，导入返回「请先配置关键词」的明确提示。
 - **AC-015**（对应 FR-046）：Given 管理员在看板输入「今日深大食堂的负面舆情主要集中在哪几个方面」，When 提交，Then 返回结构化回答与引用舆情列表；LLM 不可用时返回基于统计的规则化摘要而非报错。
+- **AC-016**（对应 FR-001/NFR-021/EDGE-034～EDGE-037）：Given 用户打开登录页，When 未填验证码直接提交，Then 返回 400 且错误码 40004 并提示「请输入验证码」；填入正确验证码后登录成功，同一 `captchaId` 再次提交返回 40005；强制过期后提交返回 40006；同一 IP 或账号 1 分钟内超额获取验证码返回 429。
 
 ## 10. 实现任务拆解（供 vibe coding）
 
@@ -338,11 +345,13 @@
 18. [ ] **T-18 快捷 AI 问答与消息中心**（依赖：T-16）：问答接口与模板、引用舆情、规则化降级摘要、站内消息推送与已读未读。
 19. [ ] **T-19 前端页面装配与联调**（依赖：T-03～T-18）：数据看板、监控列表、分析详情、预警中心、报表中心、系统管理六大模块页面、权限渲染、暗色主题与大屏模式、30s 轮询刷新。
 20. [ ] **T-20 交付验证**（依赖：T-19）：AC-001～AC-015 逐条验证、边界用例（EDGE-001～EDGE-033）用例化、并发与故障注入测试、10 万条压测、多分辨率截图比对、一键启动脚本与 README。
+21. [x] **T-21 登录图形验证码**（依赖：T-03，v1.20）：服务端 PNG 生成与内存存储（有效期 / 一次性 / 错误次数上限）、`GET /auth/captcha` 与 `POST /auth/login` 校验接入、IP 与账号双维度限流、前端登录页验证码输入与图片刷新（含移动端布局）、`tests/test_captcha.py` 用例（AC-016 / EDGE-034～EDGE-037）。
 
 ## 11. 变更日志
 
 | 版本 | 日期 | 变更内容 | 触发来源 |
 | --- | --- | --- | --- |
+| v1.20 | 2026-10-23 | **新增需求：登录图形验证码（FR-001 强化，NFR-021）**。① **服务端生成**：新增 `app/services/captcha_service.py`，用 Pillow 渲染 140×48 PNG（字符集去掉 `0/O/1/I/L`，逐字符随机旋转 + 干扰线 + 噪点），接口只返回 `captchaId` / `image`（data URI）/ `expiresIn` / `maxAttempts`，**答案不出接口**；存储为进程内字典（与登录限流同一口径），多实例部署需替换 Redis。② **有效期与一次性**：`CAPTCHA_TTL_SECONDS` 默认 120s，过期返回 40006；校验通过即从存储删除，同一 `captchaId` 重放返回 40005；单张错误次数达 `CAPTCHA_MAX_VERIFY_ATTEMPTS`（默认 5）即作废，防止在线枚举。③ **接入登录**：`POST /auth/login` 新增可选字段 `captchaId` / `captchaCode`（schema 向后兼容），`CAPTCHA_ENABLED=true` 时缺失返回 40004；验证码先于账号密码校验，避免用错误口令探测账号是否存在。④ **频率限制**：新增 `GET /auth/captcha`，按 IP（`CAPTCHA_IP_LIMIT_PER_MINUTE`，默认 10/分钟）与账号（`CAPTCHA_ACCOUNT_LIMIT_PER_MINUTE`，默认 6/分钟）双维度限流，超限 42901。⑤ **前端**：登录页新增验证码输入项与图片按钮（点击换一张、显示剩余有效期、到期自动刷新、登录失败自动换一张），`authApi.captcha/login` 与 `userStore.login` 保持旧调用方式可用；窄屏（≤400px）收窄图片宽度，避免输入框被挤压。⑥ **测试**：`tests/conftest.py` 以 session 级 autouse fixture 默认关闭验证码（PNG 答案不可 OCR），`tests/test_captcha.py` 9 条用例显式开启覆盖生成/缺失阻止/一次性/过期/错误次数上限/IP 与账号限流/停用开关。⑦ **配置**：新增 `CAPTCHA_ENABLED` / `CAPTCHA_LENGTH` / `CAPTCHA_TTL_SECONDS` / `CAPTCHA_MAX_VERIFY_ATTEMPTS` / `CAPTCHA_IP_LIMIT_PER_MINUTE` / `CAPTCHA_ACCOUNT_LIMIT_PER_MINUTE` / `CAPTCHA_IMAGE_WIDTH` / `CAPTCHA_IMAGE_HEIGHT`；`requirements.txt` 增加 `pillow==12.3.0`，`start-backend.cmd` 依赖自检加入 `PIL` | 用户新增需求（登录验证码） |
 | v1.19 | 2026-10-21 | **微信适配器实测校准与演示库落地（承接 v1.18，需求与验收标准不变）**。① **作者字段修正**：实测条目中公众号名在 `<span class="all-time-y2">`，旧结构才是 `<a class="account">`，解析器改为两条路径兼容——修正前 10 条结果 `author` 全空，修正后正常解析（`高校人才网V` / `白云学工` / `白云机电团学` 等）。② **公众号账号入口实测不可用**：`type=1` 对「广东白云学院」「央视新闻」「人民日报」均返回「暂无相关的官方认证订阅号」空结果页，故 `PublicPageProvider.supports` 只声明 `article`，适配器按通道能力过滤内容类型（显式请求不支持类型时告警一次），避免把「入口不可用」伪装成「该关键词没有账号」；账号解析与 `wechat_account` 表保留给后续 `official` / `thirdparty` 通道。③ **正文不可稳定获取**：搜狗跳转链 `/link?url=...` 实测 302 到 `antispider` 验证页，且点击时由前端 JS 追加 `k`/`h` 参数——复现该逻辑属绕过反爬，**不做**；`WECHAT_FETCH_DETAIL` 默认改为 `false`，正文降级为搜索摘要；详情页被拦截时置 `detail_blocked` 只停止抓正文、继续用摘要入库，**不**置 `cookie_expired`、不把整轮误标 failed。④ **URL 收敛**：搜狗链原始长度 400~500+ 字符逼近 `yuqing_post.url` 列宽，归一化只保留 `url` token 参数；仍超 512 时截断并把完整链接写入 `ext_json.fullUrl`（避免严格模式下 DataError 回滚整批）。⑤ **演示库落地验证**：`migrate_wechat_fields.py` 执行成功（新增 `content_type`，13 条存量全部取默认 `post`；`wechat_account` 建表）、`seed_social_adapters.py` 登记 `wechat_mp`（`is_enabled=0`）、`run_adapter_task('wechat_mp')` 真实跑通——`fetched=79 / ingested=1 / unmatched=78 / alerts=1 / task=377 / last_status=success`，落库记录 `platform_code=weixin`、`content_type=article`、`ext_json={keyword,summary,detailFetched:false}`、`publish_time=2018-05-13 21:02:58`（与原文一致，非入库时间）；单页小样本复跑 `fetched=10 / duplicated=1`，验证跨轮幂等。⑥ **验证**：`tests/test_adapter_wechat.py` 26 条全绿（新增搜狗链 token 归一、通道能力过滤、详情被拦不熔断用例），既有数据库无关单测 59 条全绿；README 的适配器清单、脚本表、配置表与已知边界同步更新 | 真实抓取实测（账号入口为空 / 正文跳反爬） |
 | v1.18 | 2026-10-21 | **新增需求：微信公众号采集适配器（文章 + 公众号账号，不含视频号）**。① **范围裁定**：视频号无公开 Web 检索入口，自建抓取需客户端协议逆向，明确列为非目标；只做搜一搜/搜狗微信搜索可见的「文章」与「公众号账号」。② **架构**：新增 `app/services/adapters/wechat/`，把「通道 Provider」与「内容类型 Extractor」正交拆开（`provider_base.py` 定义 `SearchItem` / `SearchPage` / `SearchProvider`，`throttle.py` 管令牌桶/配额/重试分类，`parsers.py` 纯函数解析，`article.py` / `account.py` 归一到 `RawPost` 与账号行），后续加内容类型或换数据源互不影响；`WeChatAdapter`（`code=wechat_mp`）只做分页编排，`BaseAdapter.fetch()` 签名与 `collect_service` 主链路不变。③ **风控与频控**：默认 6s/请求 + 1.5s 随机抖动、单轮 40 次请求硬上限、单轮最多抓 8 篇正文；`classify_response` 把「429/5xx（可重试）」与「验证码/登录跳转（必须熔断）」分开——命中验证码零重试、置 `cookie_expired=True`，调度层据此写 `last_status=failed`；**不识别验证码、不轮换 Cookie、不使用代理池**。④ **数据权重**：`yuqing_post` 新增 `content_type`（默认 `post`，微信文章写 `article`），阅读量/在看数进 `ext_json`，**不占用 likes/comments/shares**，热度与传播力统计口径不变；`RawPost` 新增 `content_type` / `extra`，默认值保证导入/造数与既有 4 个适配器行为不变。⑤ **账号口径**：公众号账号不是舆情条目（无正文、无负面词，会被「主体词+负面词」规则全部过滤），单独落 `wechat_account`（`biz` 唯一、幂等 upsert、只覆盖非空字段），作为定向采集信源。⑥ **去重**：新增 `normalize_article_url`（丢弃 `chksm/scene/srcid/key/pass_ticket` 等追踪参数，保留 `__biz/mid/idx/sn`）与 `article_key`，同一文章的不同分享链接只入库一条；不改 `compute_dedup_hash`（避免存量指纹失效导致重复入库）。⑦ **运维**：新增 `scripts/migrate_wechat_fields.py`（幂等 DDL：加列 + 建表，支持 `--dry-run`）、`scripts/probe_wechat_cookie.py`（只读探测入口可用性）、`seed_social_adapters.py` 登记 `wechat_mp`（默认停用，需实测后手动开启）、`.env.example` 补 `WECHAT_*` 配置段。⑧ **验证**：`tests/test_adapter_wechat.py` 23 条离线单测（链接归一/时间/计数/列表页/详情页/令牌桶/重试分类/适配器编排/熔断）全绿；`test_adapter_weibo` 等 59 条既有数据库无关单测全绿；**演示库 DDL 待执行**——本次执行时本机 MySQL 未启动（`127.0.0.1:3306` 连接被拒），迁移脚本与真实抓取实测需在数据库启动后补跑 | 用户需求（微信内容搜索适配器，只做文章与公众号） |
 | v1.17 | 2026-10-20 | **放开旧帖限制 + 列表区分「发布时间 / 入库时间」**。① 按需求把 `COLLECT_MAX_AGE_DAYS` 与 `WEIBO_MAX_AGE_DAYS` 设为 `0`（不限制），旧帖也能入库；`_filter_adapter_posts` 在阈值为 0 时跳过新鲜度判断，但**「无发布时间不入库」的约束保留**（该约束用于防止用采集时间冒充发布时间，与新旧无关）。② 监控列表新增「入库时间」列（取 `collect_time`），与「发布时间」（`publish_time`，原文发布时间）并排展示，表头带 tooltip 说明口径；同步压缩内容/判定/来源/互动/操作列宽，避免新增列后横向挤压，「入库时间」用次要色显示以突出发布时间。③ 导出明细（Excel/CSV「舆情明细」sheet）新增「入库时间」列，表头与数据行同步。④ 实测（BJT 统一）：微博 3 条旧帖成功入库，`publish=2013-09-26 18:34 / 2020-10-11 20:36 / 2022-09-23 00:25`，`collect=2026-10-20 12:14`，两列差异清晰；百度 `fetched=38 / skippedStale=0 / skippedNoTime=19 / ingested=1`，确认旧帖不再被时间过滤，无时间结果仍不入库。⑤ 单测：`test_is_stale_filters_old_posts` 显式 monkeypatch 阈值，新增阈值关闭用例。 | 用户需求（放开旧帖 + 列表增加入库时间列） |
