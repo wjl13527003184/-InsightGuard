@@ -22,7 +22,10 @@
         <div class="brand-content">
           <div class="brand-mark">
             <img class="brand-logo" :src="schoolLogo" alt="广东白云学院校徽" />
-            <img class="brand-name" :src="schoolName" alt="广东白云学院" />
+            <div class="brand-wordmark">
+              <img class="brand-name" :src="schoolName" alt="广东白云学院" />
+              <span class="brand-name-en">GUANGDONG BAIYUN UNIVERSITY</span>
+            </div>
           </div>
 
           <h2 class="brand-title">校园舆情分析平台</h2>
@@ -141,7 +144,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 
 import { authApi } from '@/api'
 import schoolLogo from '@/assets/brand/university-logo.png'
-import schoolName from '@/assets/brand/university-name.png'
+import schoolName from '@/assets/brand/university-name.svg'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
 
@@ -433,11 +436,25 @@ onBeforeUnmount(stopTicker)
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.34);
 }
 
+/* 中文校名为矢量字形，任意缩放保持锐利；英文副标用文本渲染，避免位图模糊 */
+.brand-wordmark {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
 .brand-name {
   display: block;
-  width: 214px;
+  width: 208px;
   height: auto;
-  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.28));
+}
+
+.brand-name-en {
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.1em;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
 }
 
 .brand-title {
@@ -763,7 +780,12 @@ onBeforeUnmount(stopTicker)
   }
 
   .brand-name {
-    width: 176px;
+    width: 172px;
+  }
+
+  .brand-name-en {
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
   }
 
   .brand-title {
@@ -834,7 +856,12 @@ onBeforeUnmount(stopTicker)
   }
 
   .brand-name {
-    width: 148px;
+    width: 144px;
+  }
+
+  .brand-name-en {
+    font-size: 8.5px;
+    letter-spacing: 0.07em;
   }
 
   .brand-title {
@@ -885,7 +912,12 @@ onBeforeUnmount(stopTicker)
 
 @media (max-width: 420px) {
   .brand-name {
-    width: 132px;
+    width: 128px;
+  }
+
+  .brand-name-en {
+    font-size: 7.5px;
+    letter-spacing: 0.06em;
   }
 
   .form-card {
