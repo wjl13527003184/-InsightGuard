@@ -74,6 +74,10 @@ Windows 可双击项目根目录 `start-frontend.cmd`（首次运行自动 `npm 
 生产构建：`npm run build`（可用 `npm run type-check` 做 `vue-tsc` 类型检查），产物在 `frontend/dist`。
 后端启动时会自动挂载该目录，可直接以 8000 端口访问整套系统。
 
+> ⚠️ **8000 端口托管的是构建产物，不是源码**：改动 `frontend/src` 后，5173（dev server）会实时生效，
+> 但 8000 仍是旧的 `dist`。要在 8000 看到最新界面，需重新执行 `npm --prefix frontend run build`
+> 并在浏览器强制刷新（Ctrl+F5）以免命中旧缓存。
+
 ### 2.4 一键启动顺序（`启动.txt`）
 
 ```bash
