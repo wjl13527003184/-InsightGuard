@@ -304,37 +304,68 @@ onBeforeUnmount(stopTicker)
 
 <style scoped>
 .login-page {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-height: 100vh;
+  padding: clamp(12px, 3.2vh, 32px) clamp(12px, 3vw, 40px);
   color: #0f2942;
-  background: #f4f7fb;
+  background:
+    radial-gradient(70% 55% at 12% 0%, #e7eff8 0%, rgba(231, 239, 248, 0) 62%),
+    #eef3f9;
+
+  /* 校验错误态用更沉稳的砖红，避免默认亮粉红与深蓝品牌色冲突 */
+  --el-color-danger: #c85a56;
+  --el-color-error: #c85a56;
 }
 
 .login-shell {
   display: flex;
-  min-height: 100vh;
+  width: 100%;
+  max-width: 1360px;
+  min-height: min(760px, calc(100vh - 64px));
+  overflow: hidden;
+  background: #fff;
+  border-radius: 26px;
+  box-shadow:
+    0 30px 70px rgba(18, 50, 79, 0.14),
+    0 2px 8px rgba(18, 50, 79, 0.05);
 }
 
 /* ---------------------------------------------------------------- 左侧品牌区 */
 .brand-panel {
   position: relative;
   display: flex;
-  flex: 1 1 58%;
+  flex: 1 1 48%;
   flex-direction: column;
   justify-content: center;
   overflow: hidden;
-  padding: 64px clamp(40px, 6vw, 96px) 96px;
+  padding: 64px clamp(36px, 4.6vw, 80px) 88px;
   color: #fff;
   background:
-    radial-gradient(90% 70% at 82% 8%, rgba(96, 174, 255, 0.26) 0%, rgba(96, 174, 255, 0) 62%),
-    linear-gradient(152deg, #071d38 0%, #0e3559 46%, #17578f 100%);
+    radial-gradient(72% 56% at 88% 2%, rgba(112, 182, 246, 0.24) 0%, rgba(112, 182, 246, 0) 62%),
+    radial-gradient(60% 52% at 4% 96%, rgba(72, 146, 200, 0.2) 0%, rgba(72, 146, 200, 0) 66%),
+    linear-gradient(155deg, #12324f 0%, #1b4a76 44%, #25608f 100%);
+}
+
+/* 右缘极淡收束：让深蓝在最右端略微下沉，避免与白色形成生硬亮边 */
+.brand-panel::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 64px;
+  pointer-events: none;
+  content: '';
+  background: linear-gradient(270deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0));
 }
 
 .brand-grid {
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1px);
-  background-size: 24px 24px;
-  opacity: 0.5;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.14) 1px, transparent 1px);
+  background-size: 28px 28px;
+  opacity: 0.32;
   mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.9), transparent 78%);
 }
 
@@ -475,23 +506,33 @@ onBeforeUnmount(stopTicker)
 
 /* ---------------------------------------------------------------- 右侧表单区 */
 .form-panel {
+  position: relative;
   display: flex;
-  flex: 1 1 42%;
+  flex: 1 1 52%;
   align-items: center;
   justify-content: center;
-  padding: 48px 32px;
-  background: #f4f7fb;
+  padding: 48px clamp(24px, 3vw, 48px);
+  background: linear-gradient(180deg, #ffffff 0%, #fbfdff 100%);
+}
+
+/* 左缘极淡的蓝色过渡：让白色区域在分界处轻微承接品牌色 */
+.form-panel::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 40px;
+  pointer-events: none;
+  content: '';
+  background: linear-gradient(90deg, rgba(29, 74, 118, 0.05), rgba(255, 255, 255, 0));
 }
 
 .form-card {
+  position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 396px;
-  padding: 40px 36px 30px;
-  background: #fff;
-  border-radius: 18px;
-  box-shadow:
-    0 20px 48px rgba(15, 58, 99, 0.1),
-    0 2px 6px rgba(15, 58, 99, 0.05);
+  padding: 8px 4px;
 }
 
 .form-eyebrow {
@@ -499,7 +540,7 @@ onBeforeUnmount(stopTicker)
   font-family: Georgia, 'Times New Roman', serif;
   font-size: 10.5px;
   letter-spacing: 0.26em;
-  color: #7e97ae;
+  color: #77909f;
   text-transform: uppercase;
 }
 
@@ -515,7 +556,7 @@ onBeforeUnmount(stopTicker)
   margin: 10px 0 26px;
   font-size: 13px;
   line-height: 1.7;
-  color: #7c90a5;
+  color: #6f8499;
 }
 
 :deep(.el-form-item) {
@@ -581,12 +622,12 @@ onBeforeUnmount(stopTicker)
   font-size: 15px;
   letter-spacing: 0.14em;
   border: 0;
-  background: linear-gradient(135deg, #1d5d96, #2f86d6);
-  box-shadow: 0 12px 24px rgba(29, 93, 150, 0.28);
+  background: linear-gradient(135deg, #1a4e80, #2a72ad);
+  box-shadow: 0 10px 22px rgba(26, 78, 128, 0.24);
 }
 
 :deep(.submit-btn:hover) {
-  background: linear-gradient(135deg, #1a568c, #2b7bc7);
+  background: linear-gradient(135deg, #1f5a92, #3080bf);
 }
 
 .submit-item {
@@ -706,14 +747,14 @@ onBeforeUnmount(stopTicker)
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.4;
-  color: #93a7ba;
+  color: #8597a9;
 }
 
 /* ---------------------------------------------------------------- 响应式 */
-@media (max-width: 1024px) {
+@media (max-width: 1180px) {
   .brand-panel {
-    flex-basis: 50%;
-    padding: 48px 40px 88px;
+    flex-basis: 45%;
+    padding: 46px 34px 84px;
   }
 
   .brand-logo {
@@ -722,7 +763,7 @@ onBeforeUnmount(stopTicker)
   }
 
   .brand-name {
-    width: 178px;
+    width: 176px;
   }
 
   .brand-title {
@@ -730,20 +771,36 @@ onBeforeUnmount(stopTicker)
   }
 
   .brand-footer {
-    left: 40px;
+    left: 34px;
   }
 }
 
 @media (max-width: 860px) {
+  .login-page {
+    display: block;
+    padding: 0;
+    background: #f4f7fb;
+  }
+
   .login-shell {
     flex-direction: column;
+    min-height: 100vh;
+    max-width: none;
+    border-radius: 0;
+    box-shadow: none;
   }
 
   .brand-panel {
     flex: none;
     justify-content: flex-start;
     padding: 26px 22px 46px;
-    background: linear-gradient(140deg, #0a2444 0%, #14497a 60%, #1d63a3 100%);
+    background: linear-gradient(140deg, #12324f 0%, #1b4a76 60%, #2a669b 100%);
+  }
+
+  /* 单列布局下左右过渡带无意义，隐藏避免边缘发白 */
+  .brand-panel::after,
+  .form-panel::before {
+    display: none;
   }
 
   .brand-grid {
@@ -815,7 +872,10 @@ onBeforeUnmount(stopTicker)
     max-width: 460px;
     padding: 26px 22px 24px;
     margin-top: -22px;
+    background: #fff;
+    border: 1px solid #e8eff7;
     border-radius: 16px;
+    box-shadow: 0 16px 36px rgba(23, 74, 120, 0.08);
   }
 
   .form-desc {
