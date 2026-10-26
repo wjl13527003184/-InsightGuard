@@ -483,6 +483,26 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
     cookie_expired = bool(getattr(adapter, "cookie_expired", False))
     accounts_saved = _persist_adapter_accounts(adapter, adapter_code)
     fetched_raw = len(posts)
+
+    # v1.22：按需进详情页补正文（默认关闭；失败只告警，不影响入库）
+    enriched = 0
+    detail_budget = 0
+    budget_fn = getattr(adapter, "detail_budget", None)
+    if callable(budget_fn) and posts:
+        try:
+            detail_budget = int(budget_fn(params or {}) or 0)
+        except Exception:  # noqa: BLE001
+            detail_budget = 0
+    enrich_fn = getattr(adapter, "enrich_posts", None)
+    if detail_budget > 0 and callable(enrich_fn):
+        try:
+            enriched = int(enrich_fn(posts, detail_budget) or 0)
+            logger.info(
+                "详情页补全完成",
+                extra={"adapter": adapter_code, "budget": detail_budget, "enriched": enriched},
+            )
+        except Exception:  # noqa: BLE001 - 补全属增强能力，不能拖垮采集
+            logger.warning("详情页补全失败（不影响入库）", extra={"adapter": adapter_code})
     # v1.21：适配器自带运行指标（请求数/风控/耗时），无则给一份空快照
     metrics_obj = getattr(adapter, "metrics", None)
     snapshot: dict[str, Any] = (
@@ -497,6 +517,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         "skippedIrrelevant": skipped_irrelevant,
         "skippedNoTime": skipped_no_time,
         "skippedStale": skipped_stale,
+        "enriched": enriched,
     })
     if skipped_no_time or skipped_stale or skipped_irrelevant:
         logger.info(
@@ -519,6 +540,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
             "skippedNoTime": skipped_no_time,
             "skippedStale": skipped_stale,
             "skippedIrrelevant": skipped_irrelevant,
+            "enriched": enriched,
             "cookieExpired": cookie_expired,
             "metrics": snapshot,
         }
@@ -557,6 +579,7 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         "skippedNoTime": skipped_no_time,
         "skippedStale": skipped_stale,
         "skippedIrrelevant": skipped_irrelevant,
+        "enriched": enriched,
         "cookieExpired": cookie_expired,
         "metrics": snapshot,
     }

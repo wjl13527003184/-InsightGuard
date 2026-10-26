@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.services.adapters.base import BaseAdapter, clean_html
 from app.services.adapters.rate_limit import BLOCK_MARKERS
+from app.services.adapters.text_extract import html_to_article_text
 
 logger = get_logger(__name__)
 
@@ -266,3 +267,36 @@ class BaiduNewsAdapter(BaseAdapter):
             },
         )
         return posts
+
+    # ---------------------------------------------------------------- 详情补全
+
+    def enrich_posts(self, posts: list, budget: int) -> int:
+        """进结果链接补正文（v1.22，需手动开启）。
+
+        百度资讯列表只给标题，正文缺失会让「主体词 + 负面词」跨句漏判；
+        这里只抓前 budget 条、只做通用文本提取，失败静默跳过（不熔断）。
+        """
+        filled = 0
+        for post in posts:
+            if filled >= budget or not self.can_continue():
+                break
+            if not post.url or not post.url.startswith("http"):
+                continue
+            if len(post.content or "") >= settings.COLLECT_DETAIL_MIN_CHARS:
+                continue
+            html = self.fetch_html(
+                post.url,
+                timeout=float(settings.COLLECT_DETAIL_TIMEOUT_SECONDS),
+                attempts=1,
+                encoding=None,
+            )
+            if not html:
+                continue
+            text = html_to_article_text(html, limit=1200)
+            # 短于 60 字基本是跳转页/版权页，补进来只会稀释匹配
+            if len(text) < 60:
+                continue
+            post.content = f"{post.title} {text}".strip()[:5000]
+            filled += 1
+        self.metrics.enriched = filled
+        return filled

@@ -255,6 +255,7 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 | `COLLECT_MAX_CONCURRENCY` / `COLLECT_STARTUP_JITTER_SECONDS` | 1 / 60 | 采集并发度（1 = 全平台串行，避免同一出口 IP 的 QPS 叠加）与到期后随机错峰上限 |
 | `COLLECT_QUERY_PLANNER_ENABLED` / `COLLECT_QUERY_PLANNER_TTL_SECONDS` | true / 300 | 是否用「主体词（含别名）× 启用中的负面词」库驱动生成搜索词（关闭则回落 `COLLECT_PROBE_WORDS`），以及计划的缓存 TTL |
 | `COLLECT_PREFILTER_STRICT` | false | 采集侧粗筛严格模式：true 时丢弃「标题与正文都不含任何主体词/别名」的条目；默认只统计 `skippedIrrelevant`，不丢弃 |
+| `COLLECT_DETAIL_ENABLED` / `COLLECT_DETAIL_MAX_PER_RUN` / `COLLECT_DETAIL_TIMEOUT_SECONDS` / `COLLECT_DETAIL_MIN_CHARS` | false / 5 / 10 / 60 | 按需进详情页补全正文（默认关闭）：单轮最多补几篇、请求超时、正文短于多少字才补。B站走官方 view 接口（av/BV 均支持），百度抓结果链接正文，贴吧抓首楼；受配额与风控熔断约束，失败不影响入库 |
 | `COLLECT_MAX_AGE_DAYS` | 0 | 只收录最近 N 天的采集结果，**0 = 不限制（本项目演示环境取 0，旧帖也入库）**。注意旧帖会进入趋势图与预警，需靠列表的「发布时间 / 入库时间」两列区分；仅作用于采集适配器，导入数据不受影响。**采集结果缺发布时间时一律不入库**（避免兜底成入库时间），该约束不可关闭 |
 | `BILIBILI_COOKIE` / `BAIDU_COOKIE` / `WEIBO_COOKIE` | 空 | 各平台浏览器登录后的完整 Cookie，只写 `backend/.env`；微博为必需项，未配置则只告警返回空 |
 | `WEIBO_REQUEST_INTERVAL_SECONDS` / `WEIBO_MAX_AGE_DAYS` | 5 / 180 | 微博请求间隔与只收录最近 N 天内容（0 = 不限制；综合排序会返回十几年前旧帖） |

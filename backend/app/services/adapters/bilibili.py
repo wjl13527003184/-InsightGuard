@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -15,7 +16,7 @@ from urllib.parse import urlencode
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.services.adapters.base import BaseAdapter
+from app.services.adapters.base import BaseAdapter, clean_html
 
 logger = get_logger(__name__)
 
@@ -29,7 +30,12 @@ _MIXIN_TAB = [
 
 SEARCH_URL = "https://api.bilibili.com/x/web-interface/wbi/search/type"
 NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
+VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
 WBI_KEY_TTL = 86400
+#: 从 arcurl 里取 BV 号（详情接口只需要 bvid）
+_BV_RE = re.compile(r"/video/(BV[0-9A-Za-z]{10})")
+#: 实测搜索结果里的 arcurl 用的是 av 号，view 接口同样接受 aid
+_AV_RE = re.compile(r"/video/av(\d+)")
 
 
 class BilibiliAdapter(BaseAdapter):
@@ -189,3 +195,43 @@ class BilibiliAdapter(BaseAdapter):
             },
         )
         return posts
+
+    # ---------------------------------------------------------------- 详情补全
+
+    def enrich_posts(self, posts: list, budget: int) -> int:
+        """用官方 view 接口补全视频简介与互动数（v1.22，需手动开启）。
+
+        搜索结果里的 description 被截断，补全后的简介能显著提高「主体词 + 负面词」
+        落在同一段文本里的概率；接口为公开只读接口，不需要登录。
+        """
+        filled = 0
+        for post in posts:
+            if filled >= budget or not self.can_continue():
+                break
+            if len(post.content or "") >= 500:
+                continue
+            url = post.url or ""
+            bv_match = _BV_RE.search(url)
+            av_match = _AV_RE.search(url)
+            if bv_match is not None:
+                query: dict[str, Any] = {"bvid": bv_match.group(1)}
+            elif av_match is not None:
+                # 搜索结果的 arcurl 多为 av 号，view 接口用 aid 查询
+                query = {"aid": av_match.group(1)}
+            else:
+                continue
+            payload = self.fetch_json(VIEW_URL, params=query, timeout=10, attempts=1)
+            if payload is None or payload.get("code") != 0:
+                continue
+            data = payload.get("data") or {}
+            desc = clean_html(str(data.get("desc") or ""))
+            if len(desc) < 10:
+                continue
+            title = clean_html(str(data.get("title") or post.title))
+            post.content = f"{title} {desc}".strip()[:5000]
+            stat = data.get("stat") or {}
+            post.comments = max(int(post.comments or 0), int(stat.get("reply") or 0))
+            post.likes = max(int(post.likes or 0), int(stat.get("like") or 0))
+            filled += 1
+        self.metrics.enriched = filled
+        return filled

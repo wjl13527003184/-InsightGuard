@@ -138,6 +138,17 @@ class Settings(BaseSettings):
     # 搜索词计划缓存秒数：避免每轮查库，词库变更最多延迟这么久生效。
     COLLECT_QUERY_PLANNER_TTL_SECONDS: int = 300
 
+    # ---------- 详情页补全（v1.22 增量）----------
+    # 搜索结果只给标题/短摘要时，「主体词与负面词不同句」极易漏判；按需进详情页补正文。
+    # 默认关闭：会额外消耗请求配额，且第三方站点风控不可控，只在确认需要时开启。
+    COLLECT_DETAIL_ENABLED: bool = False
+    # 单轮最多补全多少篇正文（从候选里按顺序取，避免把配额打满）
+    COLLECT_DETAIL_MAX_PER_RUN: int = 5
+    # 详情页请求超时（秒）
+    COLLECT_DETAIL_TIMEOUT_SECONDS: float = 10.0
+    # 正文短于该字符数才补全（已有足够正文时跳过，省配额）
+    COLLECT_DETAIL_MIN_CHARS: int = 60
+
     # 采集结果的新鲜度上限（天）：搜索入口普遍会混入多年前旧帖（实测百度能搜出 2022 年
     # 微博、微博综合排序能返回 2013 年内容），直接入库会让「今日新增/趋势」被历史内容污染。
     # 0 表示不限制；仅作用于采集适配器，Excel/CSV 导入的真实历史数据不受影响。

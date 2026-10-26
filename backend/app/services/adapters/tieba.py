@@ -12,8 +12,10 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote, unquote
 
+from app.core.config import settings
 from app.core.logging import get_logger
 from app.services.adapters.base import BaseAdapter, clean_html
+from app.services.adapters.text_extract import html_to_article_text
 
 logger = get_logger(__name__)
 
@@ -31,6 +33,8 @@ _RE_CONTENT = re.compile(r'<div class="p_content">(.*?)</div>', re.S)
 _RE_AUTHOR = re.compile(r'/home/page/\?uname=([^"&]+)')
 # 块内时间（相对/绝对）
 _RE_DATE = re.compile(r'class="p_green_pDate"[^>]*>([^<]+)<')
+# 帖子页首楼正文（详情补全用）
+_RE_FLOOR = re.compile(r'<div class="d_post_content[^"]*"[^>]*>(.*?)</div>', re.S)
 
 
 def _parse_date(text: str) -> datetime | None:
@@ -115,3 +119,34 @@ class TiebaAdapter(BaseAdapter):
             },
         )
         return posts
+
+    # ---------------------------------------------------------------- 详情补全
+
+    def enrich_posts(self, posts: list, budget: int) -> int:
+        """进帖子页补首楼正文（v1.22，需手动开启）。
+
+        搜索结果的摘要往往只有一句话，主体词在标题、负面词在楼层正文时会被窗口过滤；
+        只抓前 budget 条，失败静默跳过。
+        """
+        filled = 0
+        for post in posts:
+            if filled >= budget or not self.can_continue():
+                break
+            if not post.url or len(post.content or "") >= settings.COLLECT_DETAIL_MIN_CHARS:
+                continue
+            html = self.fetch_html(
+                post.url,
+                timeout=float(settings.COLLECT_DETAIL_TIMEOUT_SECONDS),
+                attempts=1,
+            )
+            if not html:
+                continue
+            match = _RE_FLOOR.search(html)
+            text = clean_html(match.group(1)) if match else html_to_article_text(html, limit=1000)
+            # 首楼短帖也可能是有效爆料，只要不是空/表情占位就收
+            if len(text) < 20:
+                continue
+            post.content = f"{post.title} {text}".strip()[:5000]
+            filled += 1
+        self.metrics.enriched = filled
+        return filled

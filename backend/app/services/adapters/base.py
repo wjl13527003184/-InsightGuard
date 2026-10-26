@@ -291,6 +291,29 @@ class BaseAdapter(ABC):
             return None
         return None
 
+    # ---------------------------------------------------------------- 详情补全
+
+    def detail_budget(self, params: dict[str, Any] | None = None) -> int:
+        """本轮允许补全多少篇正文；默认关闭（0 = 不补）。"""
+        if not settings.COLLECT_DETAIL_ENABLED:
+            return 0
+        try:
+            raw = (params or {}).get("detailMaxPerRun")
+            value = int(raw if raw is not None else settings.COLLECT_DETAIL_MAX_PER_RUN)
+        except (TypeError, ValueError):
+            return 0
+        return max(0, min(20, value))
+
+    def enrich_posts(self, posts: list[RawPost], budget: int) -> int:
+        """进详情页补全正文；默认不实现（返回 0）。
+
+        子类覆盖时应遵守：
+          - 只在 `self.can_continue()` 为真时继续（未熔断、配额未耗尽）；
+          - 已有足够正文的条目跳过（`COLLECT_DETAIL_MIN_CHARS`），别浪费配额；
+          - 失败静默跳过，绝不影响已抓取条目的入库。
+        """
+        return 0
+
     # ---------------------------------------------------------------- 参数
 
     def keyword(self, params: dict[str, Any] | None) -> str:

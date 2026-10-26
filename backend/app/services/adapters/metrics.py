@@ -35,6 +35,8 @@ class RunMetrics:
     skipped_no_time: int = 0
     skipped_stale: int = 0
     skipped_irrelevant: int = 0
+    #: 详情页补全成功的条数（v1.22）
+    enriched: int = 0
 
     #: 入库结果（由 collect_service 回填）
     ingested: int = 0
@@ -65,6 +67,7 @@ class RunMetrics:
             "skippedNoTime": self.skipped_no_time,
             "skippedStale": self.skipped_stale,
             "skippedIrrelevant": self.skipped_irrelevant,
+            "enriched": self.enriched,
             "ingested": self.ingested,
             "unmatched": self.unmatched,
             "duplicated": self.duplicated,

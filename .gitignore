@@ -21,6 +21,11 @@ backend/_*.txt
 backend/backend*.log
 backend/server.*.log
 frontend/dev-server.*.log
+# 本地测试/冒烟产物（不入库）
+backend/pytest-*.log
+backend/pytest-*.xml
+backend/smoke-*.log
+backend/*.err.log
 frontend.log
 runtime.*.log
 
