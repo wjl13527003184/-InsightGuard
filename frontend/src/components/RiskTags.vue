@@ -9,9 +9,10 @@
     <el-tag v-if="emotionLevel" size="small" effect="plain" :style="{ color: emotionColor, borderColor: emotionColor }">
       {{ emotionLevel }}
     </el-tag>
-    <el-tag v-if="spreadTrend" size="small" :type="trendType as never" effect="light">
-      {{ spreadTrend }}
-    </el-tag>
+    <!-- 传播趋势的「未知」只代表互动量不足、算不出走势，不代表情绪/负面判定失败 -->
+    <el-tooltip v-if="spreadTrend" :content="trendHint" placement="top">
+      <el-tag size="small" :type="trendType as never" effect="light">{{ spreadTrend }}</el-tag>
+    </el-tooltip>
     <el-tag v-if="showDispatchTag" size="small" :type="statusType as never" effect="plain">
       {{ statusLabel }}
     </el-tag>
@@ -57,6 +58,12 @@ const levelColor = computed(() =>
 )
 const emotionColor = computed(() => EMOTION_COLORS[props.emotionLevel || ''] || '#909399')
 const trendType = computed(() => TREND_LABELS[props.spreadTrend || ''] || 'info')
+// 「未知」容易被误读成「系统判定失败」，这里把口径写清楚：它只表示传播热度算不出来
+const trendHint = computed(() =>
+  props.spreadTrend === '未知'
+    ? '传播趋势：赞/评/转等互动量不足，暂无法判断走势（与情绪、负面判定无关）'
+    : `传播趋势：${props.spreadTrend}`,
+)
 const statusType = computed(() => DISPATCH_STATUS[props.dispatchStatus || '']?.type || 'info')
 const statusLabel = computed(() => DISPATCH_STATUS[props.dispatchStatus || '']?.label || props.dispatchStatus)
 // 已归档的舆情 dispatchStatus 也是 archived，与下面的归档标签指同一事实，

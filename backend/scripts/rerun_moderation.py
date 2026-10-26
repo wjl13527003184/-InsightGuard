@@ -32,7 +32,7 @@ from sqlalchemy import delete, func, select  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
 from app.models import ModerationLog, YuqingAnalysis, YuqingPost, YuqingPostTerm  # noqa: E402
-from app.services import alert_service, moderation_service  # noqa: E402
+from app.services import alert_service, moderation_service, search_service  # noqa: E402
 from app.services.matcher import KeywordMatcher  # noqa: E402
 
 
@@ -52,7 +52,10 @@ def main() -> None:
             stmt = stmt.limit(args.limit)
         posts = db.execute(stmt).scalars().all()
 
-        summary = {"total": len(posts), "pass": 0, "review": 0, "block": 0, "changed": 0, "logs": 0}
+        summary = {
+            "total": len(posts), "pass": 0, "review": 0, "block": 0,
+            "changed": 0, "logs": 0, "unfrozen": 0,
+        }
         changes: list[str] = []
 
         for post in posts:
@@ -99,6 +102,9 @@ def main() -> None:
                 db.execute(delete(YuqingPostTerm).where(YuqingPostTerm.post_id == post.id))
             elif decision.conclusion == moderation_service.REVIEW and changed:
                 alert_service.revoke_by_post(db, post.id, "内容审核挂起待复核（重新审核）")
+            if old_conclusion == moderation_service.BLOCK and decision.conclusion != moderation_service.BLOCK:
+                # 解冻：之前冻结时清掉的倒排要补回来，否则搜索永远搜不到这条
+                summary["unfrozen"] += 1
 
             if changed or log_count == 0:
                 moderation_service.record(
@@ -116,6 +122,11 @@ def main() -> None:
                 summary["logs"] += 1
 
         if not args.dry_run:
+            db.flush()
+            if summary["unfrozen"]:
+                # 为解冻条目（以及任何缺倒排的历史数据）补写分词表
+                rebuilt = search_service.rebuild_index(db, limit=500)
+                print(f"倒排补写：{rebuilt}")
             db.commit()
 
         print(f"规则指纹：{rule_version}")

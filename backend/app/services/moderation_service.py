@@ -113,6 +113,15 @@ def evaluate(
     safety_hit = (match.category or "") == "安全" and weight >= review_w
 
     if weight >= block_w:
+        # 规则要冻结、语义复核却说非负面 —— 两者冲突时交人工，不自动冻结也不静默放行
+        if llm_negative is False:
+            return Decision(
+                REVIEW,
+                f"命中权重 {weight:.2f} 达拦截线，但语义复核判定非负面，转人工复核",
+                weight,
+                block_w,
+                review_w,
+            )
         return Decision(BLOCK, f"命中权重 {weight:.2f} ≥ 拦截阈值 {block_w:.2f}", weight, block_w, review_w)
     if safety_hit:
         return Decision(

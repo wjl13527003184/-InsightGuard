@@ -566,7 +566,8 @@ def reanalyze(db: Session, post_id: int, use_llm: bool = True) -> dict[str, Any]
     if post is None or post.deleted_at is not None:
         raise E.not_found("舆情不存在")
     matcher = get_matcher(db)
-    match = matcher.match(post.title, post.content)
+    # v1.27：评论是独立审核通道，重算也必须带上，否则评论面风险会被漏掉
+    match = matcher.match(post.title, post.content, post.comments_text)
     analysis = analysis_service.analyze(
         db, post, match,
         platform_weight=_source_weight(db, post.platform_code),

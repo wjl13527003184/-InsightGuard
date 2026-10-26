@@ -130,9 +130,11 @@ def test_llm_non_negative_downgrades_review_to_pass():
     assert "语义复核" in decision.reason
 
 
-def test_llm_non_negative_does_not_override_block():
+def test_llm_non_negative_against_high_weight_goes_to_review():
+    """规则要冻结、语义说非负面：冲突时不自动冻结，也不静默放行，交人工复核。"""
     decision = ms.evaluate(_outcome(4.0), llm_negative=False)
-    assert decision.conclusion == ms.BLOCK, "超过拦截线仍必须人工确认"
+    assert decision.conclusion == ms.REVIEW
+    assert "语义复核" in decision.reason and not decision.frozen
 
 
 def test_no_hit_is_pass():
