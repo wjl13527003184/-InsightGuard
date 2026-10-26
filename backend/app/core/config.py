@@ -118,6 +118,26 @@ class Settings(BaseSettings):
     # （13 个探测词 × 2 页 = 26 次），登录态或风控站点极易被限流，故统一封顶。
     COLLECT_MAX_QUERIES: int = 4
 
+    # ---------- 采集安全加固（v1.21 增量）----------
+    # 以下参数的共同目标：在「抓取量」与「不被风控」之间取安全默认值。
+    # 固定节奏本身是可识别的机器特征，抖动只增加等待、不缩短间隔。
+    COLLECT_REQUEST_JITTER_SECONDS: float = 1.5
+    # 单轮请求硬上限（跨查询、跨分页累计）：超限即停，防止风控与配额被一次打满。
+    COLLECT_MAX_REQUESTS_PER_RUN: int = 30
+    # 命中风控后的冷却分钟数：冷却期内该适配器直接跳过，不再持续撞墙。
+    COLLECT_BLOCK_COOLDOWN_MINUTES: int = 30
+    # 采集执行并发度：1 = 全平台串行（同一出口 IP 不叠加请求，风控风险最低）。
+    COLLECT_MAX_CONCURRENCY: int = 1
+    # 到期后随机延迟上限（秒）：避免多个适配器在同一巡检周期同时启动。
+    COLLECT_STARTUP_JITTER_SECONDS: int = 60
+    # 采集侧粗筛：True 时丢弃「标题与正文都不含任何主体词/别名」的条目；
+    # 默认 False 仅统计不丢弃（先观察比例，避免误砍召回）。
+    COLLECT_PREFILTER_STRICT: bool = False
+    # 是否用「主体词 × 负面词」库驱动生成搜索词；关闭则回落 COLLECT_PROBE_WORDS。
+    COLLECT_QUERY_PLANNER_ENABLED: bool = True
+    # 搜索词计划缓存秒数：避免每轮查库，词库变更最多延迟这么久生效。
+    COLLECT_QUERY_PLANNER_TTL_SECONDS: int = 300
+
     # 采集结果的新鲜度上限（天）：搜索入口普遍会混入多年前旧帖（实测百度能搜出 2022 年
     # 微博、微博综合排序能返回 2013 年内容），直接入库会让「今日新增/趋势」被历史内容污染。
     # 0 表示不限制；仅作用于采集适配器，Excel/CSV 导入的真实历史数据不受影响。

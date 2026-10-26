@@ -84,9 +84,12 @@ class WeChatAdapter(BaseAdapter):
 
     def fetch(self, params: dict[str, Any] | None = None) -> list[RawPost]:
         params = params or {}
+        if not self.start_run(params):
+            return []
         self.cookie_expired = False
         self.detail_blocked = False
         self._accounts = {}
+        # 微信单轮请求上限单独更保守（搜索页对频率极敏感）
         self.quota = Quota(int(settings.WECHAT_MAX_REQUESTS_PER_RUN))
 
         if self.provider is None:
@@ -240,6 +243,8 @@ class WeChatAdapter(BaseAdapter):
     def _mark_blocked(self, reason: str) -> None:
         """命中风控：熔断本轮。不重试、不换 IP、不换 Cookie（specs 非目标）。"""
         self.cookie_expired = True
+        # v1.21：同时进入适配器级冷却，避免下一轮巡检立刻再撞同一堵墙
+        BaseAdapter.mark_blocked(self, reason)
         self.warn(
             f"{reason}：已熔断本轮（不重试、不绕过验证码），"
             "可在 backend/.env 更新 WECHAT_COOKIE 后重试"

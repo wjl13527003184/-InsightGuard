@@ -93,6 +93,8 @@ def adapter_to_dict(row) -> dict[str, Any]:
         "registered": row.code in _ADAPTERS,
         "lastRunAt": row.last_run_at.strftime("%Y-%m-%d %H:%M:%S") if row.last_run_at else None,
         "lastStatus": last_status,
+        # v1.21：最近一轮采集指标（抓取/丢弃/风控/耗时），无记录时为 None
+        "lastMetrics": getattr(row, "last_metrics_json", None),
         "note": row.note,
     }
 
@@ -382,6 +384,66 @@ def _filter_adapter_posts(posts: list[RawPost]) -> tuple[list[RawPost], int, int
     return kept, dropped_no_time, dropped_stale
 
 
+def _subject_words(db: Session) -> list[str]:
+    """启用中的主体词 + 别名，用于采集侧粗筛（一次查询，供全批复用）。"""
+    rows = db.execute(
+        select(MonitorSubject).where(
+            MonitorSubject.deleted_at.is_(None), MonitorSubject.is_enabled == 1
+        )
+    ).scalars().all()
+    words: list[str] = []
+    for row in rows:
+        words.append(str(row.word or "").strip())
+        words.extend(
+            item.strip()
+            for item in str(row.alias or "").replace("，", ",").split(",")
+            if item.strip()
+        )
+    return [word for word in dict.fromkeys(words) if word]
+
+
+def _prefilter_posts(posts: list[RawPost]) -> tuple[list[RawPost], int]:
+    """采集侧粗筛：标题与正文都不含任何主体词/别名 → 记为无关条目。
+
+    默认只统计不丢弃（`COLLECT_PREFILTER_STRICT=False`）：搜索结果里确实存在
+    「只说学校不说全名」的讨论，直接丢会误砍召回；先观察比例，再决定是否开启。
+    主体词表为空时不做任何判定（避免配置缺失导致全量丢弃）。
+    """
+    try:
+        with session_scope() as db:
+            words = _subject_words(db)
+    except Exception:  # noqa: BLE001 - 粗筛失败不能影响入库
+        logger.warning("采集侧粗筛跳过（主体词读取失败）")
+        return posts, 0
+    if not words:
+        return posts, 0
+    strict = bool(settings.COLLECT_PREFILTER_STRICT)
+    kept: list[RawPost] = []
+    irrelevant = 0
+    for post in posts:
+        text = f"{post.title or ''} {post.content or ''}"
+        if any(word in text for word in words):
+            kept.append(post)
+            continue
+        irrelevant += 1
+        if not strict:
+            kept.append(post)
+    return kept, irrelevant
+
+
+def _save_adapter_metrics(adapter_code: str, snapshot: dict[str, Any]) -> None:
+    """把本轮指标写回 collect_adapter.last_metrics_json（失败只告警，不影响入库）。"""
+    if not snapshot:
+        return
+    try:
+        with session_scope() as db:
+            row = get_adapter_row(db, adapter_code)
+            if row is not None:
+                row.last_metrics_json = snapshot
+    except Exception:  # noqa: BLE001 - 指标属可观测性增强，不能拖垮采集主链路
+        logger.warning("采集指标回写失败（不影响入库）", extra={"adapter": adapter_code})
+
+
 def _persist_adapter_accounts(adapter, adapter_code: str) -> int:
     """适配器发现的「信源」幂等落库（当前仅微信账号）。
 
@@ -421,18 +483,34 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
     cookie_expired = bool(getattr(adapter, "cookie_expired", False))
     accounts_saved = _persist_adapter_accounts(adapter, adapter_code)
     fetched_raw = len(posts)
+    # v1.21：适配器自带运行指标（请求数/风控/耗时），无则给一份空快照
+    metrics_obj = getattr(adapter, "metrics", None)
+    snapshot: dict[str, Any] = (
+        metrics_obj.as_dict() if hasattr(metrics_obj, "as_dict")
+        else {"adapter": adapter_code, "requests": 0, "blocked": 0, "durationMs": 0}
+    )
+    snapshot.update({"adapter": adapter_code, "fetched": fetched_raw})
+
+    posts, skipped_irrelevant = _prefilter_posts(posts)
     posts, skipped_no_time, skipped_stale = _filter_adapter_posts(posts)
-    if skipped_no_time or skipped_stale:
+    snapshot.update({
+        "skippedIrrelevant": skipped_irrelevant,
+        "skippedNoTime": skipped_no_time,
+        "skippedStale": skipped_stale,
+    })
+    if skipped_no_time or skipped_stale or skipped_irrelevant:
         logger.info(
             "采集结果入库前过滤",
             extra={
                 "adapter": adapter_code,
                 "fetchedRaw": fetched_raw,
+                "skippedIrrelevant": skipped_irrelevant,
                 "skippedNoTime": skipped_no_time,
                 "skippedStale": skipped_stale,
             },
         )
     if not posts:
+        _save_adapter_metrics(adapter_code, snapshot)
         return {
             "code": adapter_code,
             "started": True,
@@ -440,7 +518,9 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
             "accounts": accounts_saved,
             "skippedNoTime": skipped_no_time,
             "skippedStale": skipped_stale,
+            "skippedIrrelevant": skipped_irrelevant,
             "cookieExpired": cookie_expired,
+            "metrics": snapshot,
         }
 
     with session_scope() as db:
@@ -455,6 +535,14 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         task.processed = task.total
         task.status = "success" if not stats.failed else "partial"
         task.finished_at = now()
+    snapshot.update({
+        "fetched": fetched_raw,
+        "ingested": stats.inserted,
+        "unmatched": stats.unmatched,
+        "duplicated": stats.duplicated,
+        "alerts": stats.alerts,
+    })
+    _save_adapter_metrics(adapter_code, snapshot)
     # v1.9：返回入库/过滤明细，前端提示不再只显示抓取数（避免「抓了 314 条却没数据」的困惑）
     return {
         "code": adapter_code,
@@ -468,7 +556,9 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         "alerts": stats.alerts,
         "skippedNoTime": skipped_no_time,
         "skippedStale": skipped_stale,
+        "skippedIrrelevant": skipped_irrelevant,
         "cookieExpired": cookie_expired,
+        "metrics": snapshot,
     }
 
 

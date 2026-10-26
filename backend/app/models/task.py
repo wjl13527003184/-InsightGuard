@@ -151,4 +151,6 @@ class CollectAdapter(EntityMixin, Base):
     is_enabled: Mapped[int] = mapped_column(SmallInteger, default=0, nullable=False)
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    #: 最近一轮采集的运行指标快照（v1.21）：抓取/丢弃/风控/耗时，供页面与排障使用
+    last_metrics_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)

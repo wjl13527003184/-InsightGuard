@@ -56,24 +56,23 @@ class TiebaAdapter(BaseAdapter):
     name = "贴吧"
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
+        if not self.start_run(params):
+            return []
         pages = self.max_pages(params)
         posts: list = []
         seen: set[str] = set()
+        queries = self.limited_queries(params)
+        self.metrics.queries = len(queries)
 
-        for keyword in self.probe_queries(params):
+        for keyword in queries:
             for page in range(pages):
+                if not self.can_continue():
+                    break
                 url = SEARCH_URL.format(kw=quote(keyword), pn=page * 20)
-                try:
-                    resp = self.session.get(url, timeout=10)
-                    resp.raise_for_status()
-                except Exception as exc:  # noqa: BLE001
-                    self.warn("贴吧搜索请求失败", keyword=keyword, page=page + 1, error=str(exc))
+                html = self.fetch_html(url, timeout=10, attempts=2)
+                if html is None:
                     break
-
-                html = resp.text
-                if "百度安全验证" in html:
-                    self.warn("贴吧触发风控（百度安全验证），请降低频率或稍后重试", page=page + 1)
-                    break
+                self.metrics.pages += 1
 
                 found = 0
                 for link, title, rest in _RE_BLOCK.findall(html):
@@ -98,16 +97,21 @@ class TiebaAdapter(BaseAdapter):
                 if found == 0:
                     self.warn("贴吧结果解析为空（页面可能改版）", keyword=keyword, page=page + 1)
                     break
+                self.metrics.fetched = len(posts)
                 logger.info(
                     "贴吧翻页完成",
                     extra={"adapter": self.code, "keyword": keyword, "page": page + 1, "fetched": found},
                 )
-                if page < pages - 1:
-                    self.polite_sleep()
-            self.polite_sleep()
+            if not self.can_continue():
+                break
 
         logger.info(
             "贴吧抓取完成",
-            extra={"adapter": self.code, "queries": len(self.probe_queries(params)), "fetched": len(posts)},
+            extra={
+                "adapter": self.code,
+                "queries": len(queries),
+                "fetched": len(posts),
+                "metrics": self.metrics.as_dict(),
+            },
         )
         return posts

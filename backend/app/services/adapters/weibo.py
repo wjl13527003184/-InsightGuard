@@ -219,6 +219,8 @@ class WeiboAdapter(BaseAdapter):
     # ---------------------------------------------------------------- 抓取
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
+        if not self.start_run(params):
+            return []
         self.cookie_expired = False
         if not settings.WEIBO_COOKIE.strip():
             self.warn(
@@ -229,15 +231,18 @@ class WeiboAdapter(BaseAdapter):
 
         pages = self.max_pages(params)
         queries = self.limited_queries(params)
+        self.metrics.queries = len(queries)
         posts: list = []
         seen: set[str] = set()
         skipped_old = 0
         skipped_no_time = 0
 
         for keyword in queries:
-            if self.cookie_expired:
+            if self.cookie_expired or not self.can_continue():
                 break
             for page in range(1, pages + 1):
+                if not self.can_continue():
+                    break
                 html = self._get_html(keyword, page)
                 if html is None:
                     break
@@ -263,6 +268,8 @@ class WeiboAdapter(BaseAdapter):
                         continue
                     posts.append(self._to_post(card))
                     added += 1
+                self.metrics.pages += 1
+                self.metrics.fetched = len(posts)
                 logger.info(
                     "微博翻页完成",
                     extra={
@@ -270,9 +277,6 @@ class WeiboAdapter(BaseAdapter):
                         "page": page, "fetched": added,
                     },
                 )
-                if page < pages:
-                    self.polite_sleep()
-            self.polite_sleep()
 
         if skipped_no_time:
             self.warn(
@@ -293,27 +297,33 @@ class WeiboAdapter(BaseAdapter):
         )
         return posts
 
-    def polite_sleep(self) -> None:
+    def request_interval(self) -> float:
         """微博登录态搜索对频率更敏感，间隔单独放宽。"""
-        time.sleep(max(0.5, float(settings.WEIBO_REQUEST_INTERVAL_SECONDS)))
+        return max(
+            float(settings.COLLECT_REQUEST_INTERVAL_SECONDS),
+            float(settings.WEIBO_REQUEST_INTERVAL_SECONDS),
+        )
 
     # ---------------------------------------------------------------- 内部
 
     def _get_html(self, keyword: str, page: int) -> str | None:
         """请求一页搜索结果；失败返回 None（不抛异常，避免拖垮采集链路）。"""
         request_params = {"q": keyword, "Refer": "g", "page": page}
-        try:
-            resp = self.session.get(
-                SEARCH_URL, params=request_params, timeout=20, allow_redirects=False
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.warn("微博搜索请求失败", keyword=keyword, page=page, error=str(exc))
+        resp = self._request(
+            "GET",
+            SEARCH_URL,
+            params=request_params,
+            timeout=20,
+            allow_redirects=False,
+        )
+        if resp is None:
             return None
 
         if resp.status_code in {301, 302, 303, 307, 308}:
             location = str(resp.headers.get("Location") or "")
             if "passport" in location or "login" in location:
                 self._mark_expired("微博 Cookie 已失效（请求被重定向到登录页）")
+                self.mark_blocked("微博登录态失效，需更新 WEIBO_COOKIE", page=page)
             else:
                 self.warn(
                     "微博搜索被重定向", keyword=keyword, page=page, location=location[:120]
@@ -321,6 +331,7 @@ class WeiboAdapter(BaseAdapter):
             return None
         if resp.status_code == 432:
             self._mark_expired("微博返回 432（未登录或 Cookie 失效）")
+            self.mark_blocked("微博返回 432（登录态失效）", page=page)
             return None
         if resp.status_code != 200:
             self.warn(
@@ -336,9 +347,10 @@ class WeiboAdapter(BaseAdapter):
         # 无结果卡片：区分「未登录跳转」与「关键词真的没结果」
         if "passport.weibo.com" in html or "登录/注册" in html or "请先登录" in html:
             self._mark_expired("微博搜索结果页回落为登录页（Cookie 失效）")
+            self.mark_blocked("微博登录态失效（页面回落为登录页）", page=page)
             return None
         if "验证码" in html or "访问过于频繁" in html:
-            self.warn("微博触发风控（验证码 / 访问过于频繁），请降低频率", page=page)
+            self.mark_blocked("微博触发风控（验证码 / 访问过于频繁）", page=page)
             return None
         return html
 

@@ -10,7 +10,6 @@ PC 端被风控时自动回落移动端：GET https://m.baidu.com/s?word={keywor
 from __future__ import annotations
 
 import re
-import time
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
@@ -18,6 +17,7 @@ from urllib.parse import quote
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.services.adapters.base import BaseAdapter, clean_html
+from app.services.adapters.rate_limit import BLOCK_MARKERS
 
 logger = get_logger(__name__)
 
@@ -127,32 +127,41 @@ class BaiduNewsAdapter(BaseAdapter):
         if settings.BAIDU_COOKIE:
             self.session.headers["Cookie"] = settings.BAIDU_COOKIE
 
-    def _get_html(self, url: str, page: int, attempts: int = 4) -> str | None:
-        """带重试的抓取：百度会对新会话先返回跳转壳页，随 Cookie 沉积后放行。"""
-        for attempt in range(1, attempts + 1):
-            try:
-                resp = self.session.get(url, timeout=15)
-                resp.raise_for_status()
-            except Exception as exc:  # noqa: BLE001
-                self.warn("百度资讯请求失败", page=page + 1, attempt=attempt, error=str(exc))
-                return None
-            # 百度响应头常缺 charset，requests 误判编码导致风控页标题乱码、检测失效
-            resp.encoding = "utf-8"
-            html = resp.text
+    def _get_html(
+        self, url: str, page: int, attempts: int = 3, *, detect_block: bool = True
+    ) -> str | None:
+        """带重试的抓取：百度会对新会话先返回跳转壳页，随 Cookie 沉积后放行。
+
+        风控页与壳页的判定交给 `BaseAdapter.fetch_html`：前者熔断本轮并进入冷却，
+        后者退避重试——不再由各适配器各自 sleep，节奏统一由令牌桶控制。
+
+        `detect_block=False` 用于 PC 入口：PC 被拦时仍要留一次移动端回落机会，
+        因此不在这一层熔断（移动端命中风控才真正熔断）。
+        """
+
+        def _validate(html: str, resp: Any) -> str | None:
             # 注意：移动端正常页面会包含 wappass（百度 JS SDK 名），不能作为风控特征；
             # 风控页特征：标题「百度安全验证」，或极短页面中出现「安全验证」
-            if "百度安全验证" in html or (len(html) < 4000 and "安全验证" in html):
+            if detect_block and (
+                "百度安全验证" in html or (len(html) < 4000 and "安全验证" in html)
+            ):
                 self.warn(
                     "百度触发风控（安全验证），建议更新 .env 中的 BAIDU_COOKIE",
                     page=page + 1,
                 )
-                return None
-            # 壳页特征：无结果标题结构，等待后用同一会话重试
+                return "blocked"
+            # 壳页特征：无结果标题结构，退避后重试
             if "<h3" not in html:
-                time.sleep(2)
-                continue
-            return html
-        return None
+                return "retry"
+            return None
+
+        return self.fetch_html(
+            url,
+            timeout=15,
+            attempts=attempts,
+            markers=BLOCK_MARKERS if detect_block else (),
+            validator=_validate,
+        )
 
     def _fetch_html(self, url: str, page: int, mobile: bool = False) -> str | None:
         """按入口类型设置 UA 后抓取，结束后还原。"""
@@ -160,7 +169,7 @@ class BaiduNewsAdapter(BaseAdapter):
         if mobile:
             self.session.headers["User-Agent"] = MOBILE_UA
         try:
-            return self._get_html(url, page)
+            return self._get_html(url, page, detect_block=mobile)
         finally:
             if original_ua:
                 self.session.headers["User-Agent"] = original_ua
@@ -170,23 +179,27 @@ class BaiduNewsAdapter(BaseAdapter):
 
         实测直接搜「广东白云学院」的结果页被官网/百科占据，抓不到真实讨论；
         组合探测词（如「广东白云学院 投诉」）才能命中舆情内容。
-        params 支持 keywords（JSON 数组）覆盖默认策略。
+        v1.21 起优先用库驱动词表（`query_planner`），并按本轮配额截断。
         """
         custom = (params or {}).get("keywords")
         if isinstance(custom, list) and custom:
             return [str(k).strip() for k in custom if str(k).strip()]
-        keyword = self.keyword(params)
-        probes = [w.strip() for w in settings.COLLECT_PROBE_WORDS.split(",") if w.strip()]
-        return [keyword] + [f"{keyword} {w}" for w in probes]
+        return self.limited_queries(params)
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
+        if not self.start_run(params):
+            return []
         pages = self.max_pages(params)
         posts: list = []
         mobile_fallback = False
         seen_urls: set[str] = set()
+        queries = self._queries(params)
+        self.metrics.queries = len(queries)
 
-        for query in self._queries(params):
+        for query in queries:
             for page in range(pages):
+                if not self.can_continue():
+                    break
                 if mobile_fallback:
                     url = MOBILE_SEARCH_URL.format(kw=quote(query), pn=page * 10)
                     html = self._fetch_html(url, page, mobile=True)
@@ -234,16 +247,22 @@ class BaiduNewsAdapter(BaseAdapter):
                 if found == 0:
                     self.warn("百度资讯结果解析为空（页面可能改版或被风控）", page=page + 1)
                     break
+                self.metrics.pages += 1
+                self.metrics.fetched = len(posts)
                 logger.info(
                     "百度资讯翻页完成",
                     extra={"adapter": self.code, "keyword": query, "page": page + 1, "fetched": found},
                 )
-                if page < pages - 1:
-                    self.polite_sleep()
-            self.polite_sleep()
+            if not self.can_continue():
+                break
 
         logger.info(
             "百度资讯抓取完成",
-            extra={"adapter": self.code, "queries": len(self._queries(params)), "fetched": len(posts)},
+            extra={
+                "adapter": self.code,
+                "queries": len(queries),
+                "fetched": len(posts),
+                "metrics": self.metrics.as_dict(),
+            },
         )
         return posts

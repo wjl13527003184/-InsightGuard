@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import random
+import time
 from typing import Any
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -89,10 +91,13 @@ def _rebuild_propagation() -> None:
 
 
 def _run_due_adapters() -> None:
-    """巡检到期的采集适配器并投入线程池执行（v1.9 定时自动采集）。
+    """巡检到期的采集适配器并投入**采集专用串行池**执行（v1.9 / v1.21）。
 
     到期判定见 collect_service._adapter_is_due：启用 + 已注册 + 距上次运行
     超过 cron 间隔 + 上一次运行已结束。执行本身异步，不阻塞调度器。
+
+    v1.21：改用 `executor.submit_collect`（默认并发 1）+ 随机错峰，避免多个平台
+    在同一巡检周期同时启动、把出口 IP 的瞬时请求量叠加成风控特征。
     """
     from app.services import collect_service
     from app.tasks import executor
@@ -103,8 +108,22 @@ def _run_due_adapters() -> None:
         logger.exception("采集适配器巡检失败")
         return
     for code in codes:
-        executor.submit(collect_service.run_adapter_task, code)
+        executor.submit_collect(_run_collect_with_jitter, code)
         logger.info("适配器定时采集已提交", extra={"adapter": code})
+
+
+def _run_collect_with_jitter(code: str) -> None:
+    """错峰执行：每个适配器在启动前随机等待 0~COLLECT_STARTUP_JITTER_SECONDS。
+
+    等待发生在采集线程内（串行池），不会占用调度器线程；多个适配器自然错开，
+    不会出现「同一秒四个平台一起开抓」的机器特征。
+    """
+    from app.services import collect_service
+
+    delay = random.uniform(0.0, max(0.0, float(settings.COLLECT_STARTUP_JITTER_SECONDS)))
+    if delay > 0:
+        time.sleep(delay)
+    collect_service.run_adapter_task(code)
 
 
 def _scan_alerts_for_recent() -> None:

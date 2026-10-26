@@ -251,6 +251,10 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 | `TASK_WORKERS` | 4 | 后台线程池工作线程数 |
 | `INGEST_LLM_MAX_PER_TASK` | 5 | 单次导入/造数/采集任务最多调用 LLM 复核的条数，其余走规则打分；调大提升 AI 覆盖率但任务耗时按约 3s/条线性增长 |
 | `COLLECT_KEYWORD` / `COLLECT_PROBE_WORDS` / `COLLECT_MAX_PAGES` / `COLLECT_MAX_QUERIES` | 广东白云学院 / 12 个负面词 / 2 / 4 | 采集主体词、负面探测词、翻页上限、单轮查询组合上限（组合数 × 页数 = 请求数，风控站点建议 3~4） |
+| `COLLECT_REQUEST_JITTER_SECONDS` / `COLLECT_MAX_REQUESTS_PER_RUN` / `COLLECT_BLOCK_COOLDOWN_MINUTES` | 1.5 / 30 / 30 | 请求间隔随机抖动、单轮请求硬上限、命中风控后的冷却分钟数（冷却期内该适配器直接跳过，不再撞墙） |
+| `COLLECT_MAX_CONCURRENCY` / `COLLECT_STARTUP_JITTER_SECONDS` | 1 / 60 | 采集并发度（1 = 全平台串行，避免同一出口 IP 的 QPS 叠加）与到期后随机错峰上限 |
+| `COLLECT_QUERY_PLANNER_ENABLED` / `COLLECT_QUERY_PLANNER_TTL_SECONDS` | true / 300 | 是否用「主体词（含别名）× 启用中的负面词」库驱动生成搜索词（关闭则回落 `COLLECT_PROBE_WORDS`），以及计划的缓存 TTL |
+| `COLLECT_PREFILTER_STRICT` | false | 采集侧粗筛严格模式：true 时丢弃「标题与正文都不含任何主体词/别名」的条目；默认只统计 `skippedIrrelevant`，不丢弃 |
 | `COLLECT_MAX_AGE_DAYS` | 0 | 只收录最近 N 天的采集结果，**0 = 不限制（本项目演示环境取 0，旧帖也入库）**。注意旧帖会进入趋势图与预警，需靠列表的「发布时间 / 入库时间」两列区分；仅作用于采集适配器，导入数据不受影响。**采集结果缺发布时间时一律不入库**（避免兜底成入库时间），该约束不可关闭 |
 | `BILIBILI_COOKIE` / `BAIDU_COOKIE` / `WEIBO_COOKIE` | 空 | 各平台浏览器登录后的完整 Cookie，只写 `backend/.env`；微博为必需项，未配置则只告警返回空 |
 | `WEIBO_REQUEST_INTERVAL_SECONDS` / `WEIBO_MAX_AGE_DAYS` | 5 / 180 | 微博请求间隔与只收录最近 N 天内容（0 = 不限制；综合排序会返回十几年前旧帖） |

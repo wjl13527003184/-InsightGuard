@@ -19,6 +19,8 @@ backend/logs/
 backend/_*.log
 backend/_*.txt
 backend/backend*.log
+backend/server.*.log
+frontend/dev-server.*.log
 frontend.log
 runtime.*.log
 

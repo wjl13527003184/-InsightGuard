@@ -290,10 +290,14 @@
             <span class="yq-muted collect-nowrap">{{ row.cronExpr || '手动' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="上次运行" min-width="180">
+        <el-table-column label="上次运行" min-width="210">
           <template #default="{ row }">
             <div class="collect-nowrap">{{ row.lastRunAt || '从未运行' }}</div>
             <el-tag v-if="row.lastStatus" :type="statusTagType(row.lastStatus)" size="small">{{ row.lastStatus }}</el-tag>
+            <div v-if="row.lastMetrics" class="collect-nowrap yq-muted metrics-line">
+              抓 {{ row.lastMetrics.fetched ?? 0 }} · 入 {{ row.lastMetrics.ingested ?? 0 }} ·
+              风控 {{ row.lastMetrics.blocked ?? 0 }} · {{ formatDuration(row.lastMetrics.durationMs) }}
+            </div>
           </template>
         </el-table-column>
         <el-table-column label="自动采集" width="90" align="center">
@@ -469,10 +473,21 @@ async function runAdapterNow(row: Record<string, any>) {
     } else {
       ElMessage.warning(result.message || '该适配器未实现真实抓取')
     }
+    const metrics = result.metrics as Record<string, any> | undefined
+    if (Number(metrics?.blocked ?? 0) > 0) {
+      ElMessage.warning(`「${row.name}」命中风控已熔断本轮，请降低频率或更新 Cookie 后重试`)
+    }
     await openCollectManager()
   } finally {
     runningCode.value = ''
   }
+}
+
+function formatDuration(ms?: number): string {
+  const value = Number(ms ?? 0)
+  if (!value || value < 0) return '—'
+  if (value < 1000) return `${value}ms`
+  return `${(value / 1000).toFixed(1)}s`
 }
 
 function statusTagType(status: string) {
@@ -698,6 +713,13 @@ onMounted(async () => {
 
 .collect-run-btn {
   min-width: 88px;
+}
+
+/* 采集指标摘要（抓取/入库/风控/耗时）：与主行区分层级，不抢视线 */
+.metrics-line {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .collect-table :deep(.el-table__cell) {

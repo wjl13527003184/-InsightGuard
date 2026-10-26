@@ -55,10 +55,10 @@ class BilibiliAdapter(BaseAdapter):
         if settings.BILIBILI_COOKIE or self.session.cookies.get("buvid3"):
             return
         try:
-            resp = self.session.get(
-                "https://api.bilibili.com/x/frontend/finger/spi", timeout=10
+            payload = self.fetch_json(
+                "https://api.bilibili.com/x/frontend/finger/spi", timeout=10, attempts=1
             )
-            data = resp.json().get("data") or {}
+            data = (payload or {}).get("data") or {}
             if data.get("b_3"):
                 self.session.cookies.set("buvid3", data["b_3"], domain=".bilibili.com")
             if data.get("b_4"):
@@ -70,8 +70,10 @@ class BilibiliAdapter(BaseAdapter):
         now = time.time()
         if self._wbi_key and now - self._wbi_key_at < WBI_KEY_TTL:
             return self._wbi_key
-        resp = self.session.get(NAV_URL, timeout=10)
-        data = resp.json().get("data") or {}
+        payload = self.fetch_json(NAV_URL, timeout=10)
+        if payload is None:
+            raise RuntimeError("获取 WBI 密钥失败（nav 接口请求失败）")
+        data = payload.get("data") or {}
         img = data.get("wbi_img") or {}
         # 未登录时 nav 返回 code=-101，但 wbi_img.img_url/sub_url 仍然可用；
         # 密钥即图片文件名（去掉扩展名）
@@ -98,9 +100,13 @@ class BilibiliAdapter(BaseAdapter):
     # ---------------------------------------------------------------- 抓取
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
+        if not self.start_run(params):
+            return []
         pages = self.max_pages(params)
         posts: list = []
         seen: set[str] = set()
+        queries = self.limited_queries(params)
+        self.metrics.queries = len(queries)
         self._ensure_buvid()
         try:
             img_key, sub_key = self._get_wbi_key()
@@ -108,37 +114,43 @@ class BilibiliAdapter(BaseAdapter):
             self.warn("B站 WBI 密钥获取失败，本次返回空结果", error=str(exc))
             return posts
 
-        for keyword in self.probe_queries(params):
+        for keyword in queries:
             for page in range(1, pages + 1):
+                if not self.can_continue():
+                    break
                 query = {
                     "search_type": "video",
                     "keyword": keyword,
                     "order": "pubdate",  # 按发布时间倒序，便于增量
                     "page": page,
                 }
-                try:
-                    resp = self.session.get(
-                        SEARCH_URL, params=self._sign(query, img_key, sub_key), timeout=10
-                    )
-                    data = resp.json()
-                except Exception as exc:  # noqa: BLE001
-                    self.warn("B站搜索请求失败", keyword=keyword, page=page, error=str(exc))
+                data = self.fetch_json(
+                    SEARCH_URL, params=self._sign(query, img_key, sub_key), timeout=10
+                )
+                if data is None:
                     break
+                self.metrics.pages += 1
 
                 if data.get("code") != 0:
-                    # -412 风控 / -404 等：低频与 Cookie 可缓解，明确留痕
-                    self.warn(
-                        "B站搜索返回异常", keyword=keyword, page=page,
-                        code=data.get("code"), msg=data.get("message"),
-                    )
+                    # -412 风控：熔断本轮并进入冷却；其余异常只留痕
+                    if data.get("code") == -412:
+                        self.mark_blocked(
+                            "B站风控（-412）", keyword=keyword, page=page,
+                            msg=data.get("message"),
+                        )
+                    else:
+                        self.warn(
+                            "B站搜索返回异常", keyword=keyword, page=page,
+                            code=data.get("code"), msg=data.get("message"),
+                        )
                     break
 
                 data_inner = data.get("data") or {}
                 result = data_inner.get("result") or []
                 if not result and data_inner.get("v_voucher"):
-                    self.warn(
+                    self.mark_blocked(
                         "B站风控拦截（v_voucher）：未登录状态搜索被限流，"
-                        "请在 .env 配置 BILIBILI_COOKIE（浏览器登录后的完整 Cookie，需含 SESSDATA）后重试",
+                        "请在 .env 配置 BILIBILI_COOKIE（需含 SESSDATA）后重试",
                         keyword=keyword,
                     )
                     break
@@ -163,16 +175,17 @@ class BilibiliAdapter(BaseAdapter):
                         likes=item.get("like"),
                         shares=item.get("video_review"),
                     ))
-                if page < pages:
-                    self.polite_sleep()
-            self.polite_sleep()
+                self.metrics.fetched = len(posts)
+            if not self.can_continue():
+                break
 
         logger.info(
             "B站抓取完成",
             extra={
                 "adapter": self.code,
-                "queries": len(self.probe_queries(params)),
+                "queries": len(queries),
                 "fetched": len(posts),
+                "metrics": self.metrics.as_dict(),
             },
         )
         return posts
