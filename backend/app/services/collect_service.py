@@ -629,7 +629,10 @@ NEGATIVE_TEMPLATES = [
     "{subject}{word}，投诉了三天没有任何回应，太失望了",
     "曝光一下{subject}{word}，希望引起重视，不解决就继续向上反映",
 ]
-PLATFORM_CYCLE = ["campus_wall", "weibo", "tieba", "xiaohongshu", "zhihu", "douyin"]
+#: 造数用的平台轮转表（v1.24）：只用「采集/检索链路能产出」的平台。
+#: 此前含 `campus_wall`（校园墙），它没有任何采集入口，造出来的数据会让
+#: 「来源平台」筛选出现一个永远采不到的选项。
+PLATFORM_CYCLE = ["weibo", "tieba", "xiaohongshu", "zhihu", "bilibili", "baidu_news"]
 AUTHORS = ["匿名同学", "深大观察", "校园小喇叭", "后勤监督员", "南山区热心市民", "住校生小李", "热心师兄", "校媒记者"]
 
 

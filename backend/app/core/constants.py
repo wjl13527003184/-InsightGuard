@@ -41,6 +41,22 @@ SPREAD_TREND_EXPLODING_MIN = 70
 #: 传播趋势「正在扩散」起始分。
 SPREAD_TREND_SPREADING_MIN = 40
 
+# ---------------------------------------------------------------- 来源平台可达性
+#: 可由采集/检索链路产出的来源平台编码（对应 `yuqing_source.code`）。
+#:
+#: 口径来源：6 个采集适配器直出的 `platform_code`（bilibili / tieba / baidu_news /
+#: weibo / weixin / zhihu）、百度结果链接归一（`baidu_news.URL_PLATFORM_MAP`：
+#: baijiahao / weixin / zhidao / baike / xiaohongshu / douyin / news_media）与
+#: 导入兜底（import，未登记来源统一归入）。
+#:
+#: `campus_wall`（校园墙）与 `official`（官方渠道）没有任何采集入口能产出——前者
+#: 只能靠人工导入，后者连导入都罕见——因此不进「来源平台」筛选下拉，避免点开恒为空。
+#: 若历史/导入数据确实用了这些编码，仍会按需补回下拉（见 `dashboard_service.filterable_platforms`）。
+SEARCH_REACHABLE_PLATFORMS: frozenset[str] = frozenset({
+    "weibo", "tieba", "bilibili", "baidu_news", "weixin", "zhihu",
+    "baijiahao", "zhidao", "baike", "xiaohongshu", "douyin", "news_media", "import",
+})
+
 # ---------------------------------------------------------------- 规则化处置建议分档
 #: LLM 不可用时的建议模板分档（FR-022 降级），比负面等级多一档以区分处置紧迫度。
 SUGGESTION_TIER_URGENT_MIN = 90

@@ -99,7 +99,9 @@ def platforms(
     _: Annotated[CurrentUser, Depends(require_permission("dashboard:view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    return ok(dashboard_service.platform_meta(db))
+    # 与「来源平台」筛选项同口径（v1.25）：只返回可能有数据的平台，
+    # 校园墙/官方渠道等无采集入口的字典项不再出现在看板平台下拉里
+    return ok(dashboard_service.filterable_platforms(db))
 
 
 @router.get("/meta", summary="看板元信息（刷新间隔 / 实时性口径 / 调度任务）")

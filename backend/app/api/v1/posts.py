@@ -119,7 +119,8 @@ def filter_options(
 
     subjects, _total = keyword_service.list_subjects(db, page=1, page_size=200)
     return ok({
-        "platforms": dashboard_service.platform_meta(db),
+        # 只列可能有数据的平台：校园墙/官方渠道等无采集入口的字典项不进下拉（v1.24）
+        "platforms": dashboard_service.filterable_platforms(db),
         "subjects": [
             {"id": row.id, "word": row.word, "ownerDept": row.owner_dept, "isEnabled": bool(row.is_enabled)}
             for row in subjects

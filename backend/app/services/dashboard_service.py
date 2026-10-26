@@ -15,7 +15,11 @@ from cachetools import TTLCache
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.constants import NEGATIVE_LEVEL_MIN_COMPLAINT, NEGATIVE_LEVEL_MIN_CRISIS
+from app.core.constants import (
+    NEGATIVE_LEVEL_MIN_COMPLAINT,
+    NEGATIVE_LEVEL_MIN_CRISIS,
+    SEARCH_REACHABLE_PLATFORMS,
+)
 from app.core.logging import get_logger
 from app.core.timeutil import day_range, day_start, now, today
 from app.models.alert import AlertRecord
@@ -417,6 +421,29 @@ def platform_meta(db: Session) -> list[dict[str, Any]]:
             "isEnabled": bool(row.is_enabled),
         }
         for row in rows
+    ]
+
+
+def filterable_platforms(db: Session) -> list[dict[str, Any]]:
+    """「来源平台」筛选项：只保留可能有数据的平台（v1.24）。
+
+    集合 = 检索可达平台（`core.constants.SEARCH_REACHABLE_PLATFORMS`）∪ 库中已出现的
+    `platform_code`。字典里的 `campus_wall`（校园墙）、`official`（官方渠道）没有任何
+    采集入口，点开恒为空，因此不展示；但若历史或导入数据确实用了这些编码，仍会补回，
+    避免出现「有数据却筛不到」。
+    """
+    in_use = {
+        code
+        for (code,) in db.execute(
+            select(YuqingPost.platform_code)
+            .where(YuqingPost.deleted_at.is_(None))
+            .distinct()
+        ).all()
+        if code
+    }
+    return [
+        item for item in platform_meta(db)
+        if item["code"] in SEARCH_REACHABLE_PLATFORMS or item["code"] in in_use
     ]
 
 
