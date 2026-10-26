@@ -20,6 +20,8 @@ from app.services.adapters.text_extract import html_to_article_text
 logger = get_logger(__name__)
 
 SEARCH_URL = "https://tieba.baidu.com/f/search/res?ie=utf-8&qw={kw}&pn={pn}"
+#: 吧内主题列表（v1.23 第二入口）：搜索入口是「全站按关键词搜」，会漏掉吧内日常讨论
+BAR_URL = "https://tieba.baidu.com/f?kw={kw}&ie=utf-8&pn=0"
 _TIEBA_TIME_FMT = "%Y-%m-%d %H:%M"
 
 # 结果块：thread 主题链接 + 标题
@@ -35,6 +37,11 @@ _RE_AUTHOR = re.compile(r'/home/page/\?uname=([^"&]+)')
 _RE_DATE = re.compile(r'class="p_green_pDate"[^>]*>([^<]+)<')
 # 帖子页首楼正文（详情补全用）
 _RE_FLOOR = re.compile(r'<div class="d_post_content[^"]*"[^>]*>(.*?)</div>', re.S)
+# 吧内列表：每个 <li class="j_thread_list"> 内取链接、标题与最后回复时间
+_RE_BAR_BLOCK = re.compile(r'<li[^>]+class="[^"]*j_thread_list[^"]*"[^>]*>(.*?)</li>', re.S)
+_RE_BAR_LINK = re.compile(r'href="/p/(\d+)"')
+_RE_BAR_TITLE = re.compile(r'title="([^"]+)"')
+_RE_BAR_DATE = re.compile(r'class="threadlist_reply_date[^"]*"[^>]*>([^<]+)<')
 
 
 def _parse_date(text: str) -> datetime | None:
@@ -44,6 +51,19 @@ def _parse_date(text: str) -> datetime | None:
             return datetime.strptime(text, fmt)
         except ValueError:
             continue
+    # 吧内列表只给「MM-DD [HH:MM]」（当年，若晚于今天则视为去年）
+    match = re.match(r"^(\d{1,2})-(\d{1,2})(?:\s+\d{1,2}:\d{2})?$", text)
+    if match:
+        from app.core.timeutil import now
+
+        base = now()
+        try:
+            parsed = datetime(base.year, int(match.group(1)), int(match.group(2)))
+        except ValueError:
+            return None
+        if parsed > base:
+            parsed = parsed.replace(year=base.year - 1)
+        return parsed
     # 相对时间（x 秒/分钟/小时/天前）以采集时间为基准近似
     match = re.match(r"(\d+)\s*(秒|分钟|小时|天)前", text)
     if match:
@@ -109,6 +129,11 @@ class TiebaAdapter(BaseAdapter):
             if not self.can_continue():
                 break
 
+        # v1.23 吧内列表入口（platform_code 仍是 tieba）
+        bar_added = self._fetch_bar_list(params, posts, seen)
+        if bar_added:
+            self.metrics.fetched = len(posts)
+
         logger.info(
             "贴吧抓取完成",
             extra={
@@ -119,6 +144,62 @@ class TiebaAdapter(BaseAdapter):
             },
         )
         return posts
+
+    # ---------------------------------------------------------------- 吧内列表
+
+    def _fetch_bar_list(
+        self, params: dict[str, Any] | None, posts: list, seen: set[str]
+    ) -> int:
+        """吧内主题列表入口（v1.23，与搜索入口共用 platform_code=tieba）。
+
+        搜索入口是「全站按关键词搜」，吧内日常吐槽往往不命中搜索排序；
+        这里直接打开「主体词同名吧」的主题列表，把新主题并进同一批结果。
+
+        时间口径：列表页只给「最后回复时间」，用它近似发帖时间（解析失败则留空，
+        入库前会按「缺时间丢弃」处理，不会污染趋势），开启详情补全时再由首楼校正。
+        """
+        if not settings.COLLECT_TIEBA_BAR_ENABLED:
+            return 0
+        budget = max(0, min(30, int(settings.COLLECT_TIEBA_BAR_ITEMS)))
+        if budget <= 0:
+            return 0
+        bar = self.keyword(params)
+        html = self.fetch_html(BAR_URL.format(kw=quote(bar)), timeout=12, attempts=1)
+        if html is None:
+            return 0
+        self.metrics.pages += 1
+
+        added = 0
+        for block in _RE_BAR_BLOCK.findall(html):
+            if added >= budget:
+                break
+            link = _RE_BAR_LINK.search(block)
+            title = _RE_BAR_TITLE.search(block)
+            if link is None or title is None:
+                continue
+            post_url = f"https://tieba.baidu.com/p/{link.group(1)}"
+            if post_url in seen:
+                continue
+            seen.add(post_url)
+            date_match = _RE_BAR_DATE.search(block)
+            posts.append(self.make_post(
+                title=title.group(1),
+                content=title.group(1),
+                author=None,
+                platform_code=self.code,
+                url=post_url,
+                publish_time=_parse_date(date_match.group(1)) if date_match else None,
+            ))
+            added += 1
+
+        if added == 0:
+            self.warn("贴吧吧内列表解析为空（吧名不匹配或页面改版）", bar=bar)
+        else:
+            logger.info(
+                "贴吧吧内列表采集完成",
+                extra={"adapter": self.code, "bar": bar, "added": added},
+            )
+        return added
 
     # ---------------------------------------------------------------- 详情补全
 

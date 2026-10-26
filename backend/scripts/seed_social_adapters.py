@@ -23,12 +23,14 @@ from _bootstrap import bootstrap
 
 bootstrap()
 
+from decimal import Decimal  # noqa: E402
+
 from sqlalchemy import select  # noqa: E402
 
 from app.core.config import settings, validate_runtime_config  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
-from app.models import CollectAdapter  # noqa: E402
+from app.models import CollectAdapter, YuqingSource  # noqa: E402
 from app.services.matcher import invalidate_matcher  # noqa: E402
 
 #: 已实现的社交平台适配器（code, name, class, cron, 是否默认启用）
@@ -41,6 +43,18 @@ REAL_ADAPTERS: list[tuple[str, str, str, str, bool]] = [
         "*/30 * * * *",
         False,
     ),
+    (
+        "zhihu",
+        "知乎问答发现适配器",
+        "app.services.adapters.zhihu:ZhihuAdapter",
+        "0 */6 * * *",
+        False,
+    ),
+]
+
+#: 新入口需要补的平台字典（与已有平台同源的不要重复登记，避免同一来源出现两行）
+SOURCES: list[tuple[str, str, str, float]] = [
+    ("zhihu", "知乎", "forum", 1.2),
 ]
 
 #: 需要清理的历史占位行（init_db 预置，已被真实适配器取代，留着会让「采集管理」出现重复条目）
@@ -49,6 +63,7 @@ LEGACY_PLACEHOLDERS: list[str] = ["weibo_adapter", "tieba_adapter", "wechat_adap
 
 NOTE = "登录态低频抓取公开搜索结果；Cookie 失效会标记 failed，负面过滤由关键词匹配完成"
 WECHAT_NOTE = "公开页低频抓取公众号文章与账号；命中验证码即熔断并标记 failed，不做验证码绕过"
+ZHIHU_NOTE = "搜索引擎 site: 发现 + 摘要降级；未登录问答页返回 403，不补全正文、不做签名破解"
 
 
 def seed(db, dry_run: bool) -> None:
@@ -65,7 +80,11 @@ def seed(db, dry_run: bool) -> None:
                     CollectAdapter(
                         name=name, code=code, adapter_class=cls, cron_expr=cron,
                         is_enabled=1 if enabled else 0,
-                        note=WECHAT_NOTE if code == "wechat_mp" else NOTE,
+                        note=(
+                            WECHAT_NOTE if code == "wechat_mp"
+                            else ZHIHU_NOTE if code == "zhihu"
+                            else NOTE
+                        ),
                     )
                 )
             state = "启用" if enabled else "停用"
@@ -98,6 +117,22 @@ def seed(db, dry_run: bool) -> None:
             if not dry_run:
                 row.deleted_at = now()
             print(f"[OK] 已软删除占位适配器：{legacy}({row.name})")
+
+    # 3. 平台字典（新入口若复用已有平台则不重复登记，保证「同源归一类」）
+    for code, name, type_, weight in SOURCES:
+        row = db.execute(
+            select(YuqingSource).where(
+                YuqingSource.code == code, YuqingSource.deleted_at.is_(None)
+            )
+        ).scalar_one_or_none()
+        if row is not None:
+            print(f"[OK] 平台字典已存在：{name}({code})")
+            continue
+        if not dry_run:
+            db.add(YuqingSource(
+                name=name, code=code, type=type_, weight=Decimal(str(weight)), is_enabled=1,
+            ))
+        print(f"[OK] 平台字典新增：{name}({code})，权重 {weight}")
 
     if not dry_run:
         db.commit()

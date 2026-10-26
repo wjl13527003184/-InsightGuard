@@ -230,7 +230,7 @@ class WeiboAdapter(BaseAdapter):
             return []
 
         pages = self.max_pages(params)
-        queries = self.limited_queries(params)
+        queries = self._queries(params)
         self.metrics.queries = len(queries)
         posts: list = []
         seen: set[str] = set()
@@ -296,6 +296,20 @@ class WeiboAdapter(BaseAdapter):
             },
         )
         return posts
+
+    def _queries(self, params: dict[str, Any] | None) -> list[str]:
+        """搜索词列表：v1.23 起把「#主体词#」话题搜索排在最前。
+
+        话题入口与搜索入口同源（同一个 s.weibo.com 页面结构、同一份 Cookie），
+        因此 platform_code 不变，只在查询语法上多一种「话题」形态。
+        """
+        queries = self.limited_queries(params)
+        if not settings.COLLECT_WEIBO_TOPIC_ENABLED:
+            return queries
+        topic = f"#{self.keyword(params)}#"
+        if topic not in queries:
+            queries = [topic] + queries
+        return queries[: self.max_queries(params)]
 
     def request_interval(self) -> float:
         """微博登录态搜索对频率更敏感，间隔单独放宽。"""

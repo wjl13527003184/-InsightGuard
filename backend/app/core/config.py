@@ -149,6 +149,22 @@ class Settings(BaseSettings):
     # 正文短于该字符数才补全（已有足够正文时跳过，省配额）
     COLLECT_DETAIL_MIN_CHARS: int = 60
 
+    # ---------- 多入口扩展（v1.23 增量）----------
+    # 同一平台的不同入口（评论区 / 吧内列表 / 话题页）共用 platform_code，
+    # 采集管理里仍是一条适配器，靠指标区分入口产出，避免重复抓同一批列表。
+    # B站评论区：评论正文的负面密度远高于视频简介/标题
+    COLLECT_BILIBILI_COMMENTS_ENABLED: bool = True
+    COLLECT_BILIBILI_COMMENT_VIDEOS: int = 3
+    COLLECT_BILIBILI_COMMENT_CHARS: int = 1200
+    # 贴吧吧内列表：补搜索入口漏掉的吧内主题；列表页无发帖时间，用最后回复时间近似
+    COLLECT_TIEBA_BAR_ENABLED: bool = True
+    COLLECT_TIEBA_BAR_ITEMS: int = 8
+    # 微博话题：#主体词# 话题搜索（与搜索同源，仍需登录态 Cookie）
+    COLLECT_WEIBO_TOPIC_ENABLED: bool = True
+    # 知乎：只能走搜索引擎发现 + 摘要降级（站内搜索需签名、问答页未登录 403），默认关闭
+    COLLECT_ZHIHU_ENABLED: bool = False
+    COLLECT_ZHIHU_QUERIES: int = 2
+
     # 采集结果的新鲜度上限（天）：搜索入口普遍会混入多年前旧帖（实测百度能搜出 2022 年
     # 微博、微博综合排序能返回 2013 年内容），直接入库会让「今日新增/趋势」被历史内容污染。
     # 0 表示不限制；仅作用于采集适配器，Excel/CSV 导入的真实历史数据不受影响。

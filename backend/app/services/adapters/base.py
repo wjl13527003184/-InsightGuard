@@ -179,6 +179,7 @@ class BaseAdapter(ABC):
         markers: tuple[str, ...] = BLOCK_MARKERS,
         encoding: str | None = "utf-8",
         validator: Callable[[str, requests.Response], str | None] | None = None,
+        block_reason: str | None = None,
     ) -> str | None:
         """通用 HTML 抓取：频控 + 配额 + 风控识别 + 有限重试。
 
@@ -231,7 +232,7 @@ class BaseAdapter(ABC):
                 return html
             if verdict == BLOCKED:
                 self.mark_blocked(
-                    "命中验证码/登录跳转，需更新 Cookie 或降低频率",
+                    block_reason or "命中验证码/登录跳转，需更新 Cookie 或降低频率",
                     status=resp.status_code,
                 )
                 return None

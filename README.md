@@ -116,7 +116,7 @@ yuqingfenxi-demo/
 │   │   ├── db/            # 引擎与会话、声明基类与通用字段
 │   │   ├── models/        # 33 张业务表 + 2 张关联表：系统/关键词/舆情/预警派单/任务统计
 │   │   ├── services/      # 25 个服务：匹配、打分、分析、采集、预警、派单、聚类、传播、看板、报表、检索、AI、审计…
-│   │   │   └── adapters/  # 采集适配器：base + baidu_news / bilibili / tieba / weibo / wechat（公开搜索结果，优雅降级）
+│   │   │   └── adapters/  # 采集适配器：base + baidu_news / bilibili / tieba / weibo / wechat / zhihu（公开搜索结果，优雅降级）
 │   │   ├── api/v1/        # 12 个路由模块（前缀 /api/v1，统一响应体）+ router.py 聚合器
 │   │   ├── tasks/         # 线程池（executor）与定时任务调度（scheduler）
 │   │   └── main.py        # 应用入口：统一异常、traceId、静态资源托管
@@ -165,7 +165,7 @@ yuqingfenxi-demo/
 - **风险分与等级唯一口径（规约附录 12.3）**：`0-49 轻微抱怨（不预警，仅入库/看板）/ 50-69 明显投诉（低档）/ 70-89 明显投诉（中档）/ 90-100 重大危机（高档）`。
 - **分级预警**：区间左闭右开、最高档闭区间；同事件 30 分钟静默期（唯一索引原子去重），静默期内等级升高允许补发一次；值班表轮询 + 无人值班兜底接警。
 - **AI 降级**：未配置 `DEEPSEEK_API_KEY`、超时、限流、熔断或返回非法 JSON 时，自动回落规则打分并标注 `model_version=rule-fallback`，不阻塞入库；LLM 判定「非负面」时强制压至观察级（≤20 分，低于预警线），从机制上保证非负面不预警；接口同时返回 `isNegative=false`，列表/详情以「非负面」标签展示，不再复用 0–49 档的「轻微抱怨」。
-- **真实采集适配器**：B站 / 贴吧 / 百度资讯 / 微博 / 微信公众号按「公开搜索结果」低频抓取（可翻页、可配频率与 Cookie），抓取失败优雅降级不阻塞主链路；微博使用登录态 Cookie 抓取登录后公开可见的搜索结果，**Cookie 失效时任务标记 `failed` 并告警**（不会伪装成「成功但 0 条」）。小红书/抖音仍为占位（其网页数据需 `x-s` / `__ac_signature` 签名，属反爬突破，不在本期范围）。**微信（v1.18）**：通道（Provider）与内容类型（Extractor）两级可插拔，当前 `public_page` 通道抓取公众号文章（标题/公众号名/发布时间/摘要），命中验证码即熔断并标记 `failed`，**不识别验证码、不轮换 Cookie、不用代理**；公众号账号搜索入口实测恒为空，账号解析能力保留给后续 `official` / `thirdparty` 通道，落 `wechat_account` 信源表而非 `yuqing_post`；视频号无公开 Web 检索入口，不做。定时自动采集可启停，调度器每 5 分钟巡检到期适配器。
+- **真实采集适配器**：B站 / 贴吧 / 百度资讯 / 微博 / 微信公众号按「公开搜索结果」低频抓取（可翻页、可配频率与 Cookie），抓取失败优雅降级不阻塞主链路；微博使用登录态 Cookie 抓取登录后公开可见的搜索结果，**Cookie 失效时任务标记 `failed` 并告警**（不会伪装成「成功但 0 条」）。小红书/抖音仍为占位（其网页数据需 `x-s` / `__ac_signature` 签名，属反爬突破，不在本期范围）。**微信（v1.18）**：通道（Provider）与内容类型（Extractor）两级可插拔，当前 `public_page` 通道抓取公众号文章（标题/公众号名/发布时间/摘要），命中验证码即熔断并标记 `failed`，**不识别验证码、不轮换 Cookie、不用代理**；公众号账号搜索入口实测恒为空，账号解析能力保留给后续 `official` / `thirdparty` 通道，落 `wechat_account` 信源表而非 `yuqing_post`；视频号无公开 Web 检索入口，不做。定时自动采集可启停，调度器每 5 分钟巡检到期适配器。**v1.23 多入口**：同一平台的不同入口共用 `platform_code`（B站评论区仍记 `bilibili`、贴吧吧内列表仍记 `tieba`、微博话题仍记 `weibo`），采集管理里仍是一条适配器，靠 `lastMetrics.comments` 等指标区分入口产出——既避免同一批列表被重复抓取两次，也避免「B站评论区」把平台维度拆碎。新增知乎适配器（`zhihu`，**默认停用**）：站内搜索需 `x-zse-96` 签名、未登录问答页返回 403，故只做「搜索引擎 `site:zhihu.com` 发现 + 摘要降级」。**黑猫投诉未接入**：列表页为纯 JS 渲染、数据接口需私有参数（实测返回 `10005 操作失败`），继续尝试属逆向私有接口，与「不做反爬突破」直接冲突。
 - **异步任务**：导入、造数、聚类、向量化、报表均落任务表并支持进度查询与失败重跑；进程重启后的滞留任务可用 `python scripts/fix_stuck_tasks.py` 清理。
 
 ---
@@ -220,7 +220,7 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 | `make_sample_history.py` | 生成 44 行真实感历史样本 CSV |
 | `import_history.py` | 导入历史样本并输出打分/预警验证摘要 |
 | `normalize_platform_codes.py` | 归一存量 `platform_code`（中文名转编码）并同步重算指纹与预聚合，支持 `--dry-run` |
-| `seed_social_adapters.py` | 幂等登记微博 / 微信适配器行（微信默认停用）、软删历史占位行，支持 `--dry-run` |
+| `seed_social_adapters.py` | 幂等登记微博 / 微信 / 知乎适配器行（微信、知乎默认停用）、补齐新入口的平台字典、软删历史占位行，支持 `--dry-run` |
 | `probe_weibo_cookie.py` | 探测 `WEIBO_COOKIE` 是否有效（只打印卡片数/登录墙，不输出凭据），适配器落地或排障前先跑 |
 | `probe_wechat_cookie.py` | 探测微信公开页通道是否可用（只发 1 次请求，打印结果条数/首条标题与时间，命中验证码直接提示不要重试） |
 | `migrate_wechat_fields.py` | 微信适配器增量 DDL（`yuqing_post.content_type` 列 + `wechat_account` 表），幂等可重跑，支持 `--dry-run` |
@@ -256,6 +256,10 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
 | `COLLECT_QUERY_PLANNER_ENABLED` / `COLLECT_QUERY_PLANNER_TTL_SECONDS` | true / 300 | 是否用「主体词（含别名）× 启用中的负面词」库驱动生成搜索词（关闭则回落 `COLLECT_PROBE_WORDS`），以及计划的缓存 TTL |
 | `COLLECT_PREFILTER_STRICT` | false | 采集侧粗筛严格模式：true 时丢弃「标题与正文都不含任何主体词/别名」的条目；默认只统计 `skippedIrrelevant`，不丢弃 |
 | `COLLECT_DETAIL_ENABLED` / `COLLECT_DETAIL_MAX_PER_RUN` / `COLLECT_DETAIL_TIMEOUT_SECONDS` / `COLLECT_DETAIL_MIN_CHARS` | false / 5 / 10 / 60 | 按需进详情页补全正文（默认关闭）：单轮最多补几篇、请求超时、正文短于多少字才补。B站走官方 view 接口（av/BV 均支持），百度抓结果链接正文，贴吧抓首楼；受配额与风控熔断约束，失败不影响入库 |
+| `COLLECT_BILIBILI_COMMENTS_ENABLED` / `COLLECT_BILIBILI_COMMENT_VIDEOS` / `COLLECT_BILIBILI_COMMENT_CHARS` | true / 3 / 1200 | B站评论区入口：把高赞评论并入正文（负面密度远高于视频简介），单轮最多几个视频、拼接多少字符；走官方 wbi 评论接口 |
+| `COLLECT_TIEBA_BAR_ENABLED` / `COLLECT_TIEBA_BAR_ITEMS` | true / 8 | 贴吧吧内列表入口：直接打开「主体词同名吧」的主题列表，补搜索入口漏掉的吧内讨论；列表无发帖时间，用最后回复时间近似（解析不到则不入库） |
+| `COLLECT_WEIBO_TOPIC_ENABLED` | true | 微博话题入口：把 `#主体词#` 话题搜索排在最前（与搜索同源，仍用 `WEIBO_COOKIE`，`platform_code` 仍是 `weibo`） |
+| `COLLECT_ZHIHU_ENABLED` / `COLLECT_ZHIHU_QUERIES` | false / 2 | 知乎入口：只能用搜索引擎 `site:zhihu.com` 发现 + 摘要降级（站内搜索需 `x-zse-96` 签名、未登录问答页 403）；默认停用，开启后产出以「问题标题 + 摘要」为主 |
 | `COLLECT_MAX_AGE_DAYS` | 0 | 只收录最近 N 天的采集结果，**0 = 不限制（本项目演示环境取 0，旧帖也入库）**。注意旧帖会进入趋势图与预警，需靠列表的「发布时间 / 入库时间」两列区分；仅作用于采集适配器，导入数据不受影响。**采集结果缺发布时间时一律不入库**（避免兜底成入库时间），该约束不可关闭 |
 | `BILIBILI_COOKIE` / `BAIDU_COOKIE` / `WEIBO_COOKIE` | 空 | 各平台浏览器登录后的完整 Cookie，只写 `backend/.env`；微博为必需项，未配置则只告警返回空 |
 | `WEIBO_REQUEST_INTERVAL_SECONDS` / `WEIBO_MAX_AGE_DAYS` | 5 / 180 | 微博请求间隔与只收录最近 N 天内容（0 = 不限制；综合排序会返回十几年前旧帖） |

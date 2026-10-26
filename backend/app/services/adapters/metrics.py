@@ -37,6 +37,8 @@ class RunMetrics:
     skipped_irrelevant: int = 0
     #: 详情页补全成功的条数（v1.22）
     enriched: int = 0
+    #: 评论区正文补充成功的条数（v1.23，B站评论区入口）
+    comments: int = 0
 
     #: 入库结果（由 collect_service 回填）
     ingested: int = 0
@@ -68,6 +70,7 @@ class RunMetrics:
             "skippedStale": self.skipped_stale,
             "skippedIrrelevant": self.skipped_irrelevant,
             "enriched": self.enriched,
+            "comments": self.comments,
             "ingested": self.ingested,
             "unmatched": self.unmatched,
             "duplicated": self.duplicated,

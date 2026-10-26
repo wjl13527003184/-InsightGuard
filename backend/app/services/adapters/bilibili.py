@@ -31,6 +31,8 @@ _MIXIN_TAB = [
 SEARCH_URL = "https://api.bilibili.com/x/web-interface/wbi/search/type"
 NAV_URL = "https://api.bilibili.com/x/web-interface/nav"
 VIEW_URL = "https://api.bilibili.com/x/web-interface/view"
+#: 评论区（wbi 版，与搜索同一套签名算法，官方公开接口）
+REPLY_URL = "https://api.bilibili.com/x/v2/reply/wbi/main"
 WBI_KEY_TTL = 86400
 #: 从 arcurl 里取 BV 号（详情接口只需要 bvid）
 _BV_RE = re.compile(r"/video/(BV[0-9A-Za-z]{10})")
@@ -185,6 +187,10 @@ class BilibiliAdapter(BaseAdapter):
             if not self.can_continue():
                 break
 
+        # v1.23 评论区入口：把高赞评论并入正文（platform_code 仍是 bilibili）
+        if posts and settings.COLLECT_BILIBILI_COMMENTS_ENABLED and self.can_continue():
+            self._attach_comments(posts, img_key, sub_key)
+
         logger.info(
             "B站抓取完成",
             extra={
@@ -195,6 +201,69 @@ class BilibiliAdapter(BaseAdapter):
             },
         )
         return posts
+
+    # ---------------------------------------------------------------- 评论区
+
+    def _attach_comments(self, posts: list, img_key: str, sub_key: str) -> int:
+        """把视频高赞评论并入 `content`（v1.23，同一平台的多入口之一）。
+
+        为什么值得做：视频简介多为宣传文案，真实吐槽集中在评论区；
+        评论正文与简介拼在一起后，「主体词 + 负面词」同句命中的概率显著提高。
+
+        约束：官方公开接口（与搜索同一套 wbi 签名），按 `COLLECT_BILIBILI_COMMENT_VIDEOS`
+        限量、只取一页热评；`-412` 视为风控并熔断本轮。
+        """
+        budget = max(0, int(settings.COLLECT_BILIBILI_COMMENT_VIDEOS))
+        if budget <= 0:
+            return 0
+        limit_chars = max(200, int(settings.COLLECT_BILIBILI_COMMENT_CHARS))
+        filled = 0
+        for post in posts:
+            if filled >= budget or not self.can_continue():
+                break
+            # 零评论的视频不必浪费一次请求
+            if int(post.comments or 0) <= 0:
+                continue
+            av_match = _AV_RE.search(post.url or "")
+            if av_match is None:
+                continue
+            query = {
+                "oid": av_match.group(1),
+                "type": 1,          # 1 = 视频
+                "mode": 3,          # 3 = 按热度
+                "plat": 1,
+                "ps": 20,
+                "pn": 1,
+            }
+            payload = self.fetch_json(
+                REPLY_URL, params=self._sign(query, img_key, sub_key), timeout=10, attempts=1
+            )
+            if payload is None:
+                continue
+            code = payload.get("code")
+            if code == -412:
+                self.mark_blocked("B站评论接口风控（-412）")
+                break
+            if code != 0:
+                continue
+            replies = (payload.get("data") or {}).get("replies") or []
+            texts: list[str] = []
+            for item in replies:
+                message = clean_html(str((item.get("content") or {}).get("message") or ""))
+                if len(message) >= 4:
+                    texts.append(message)
+            if not texts:
+                continue
+            extra = " / ".join(texts)[:limit_chars]
+            post.content = f"{post.content or post.title} 【评论】{extra}"[:5000]
+            filled += 1
+        self.metrics.comments = filled
+        if filled:
+            logger.info(
+                "B站评论并入完成",
+                extra={"adapter": self.code, "videos": filled, "budget": budget},
+            )
+        return filled
 
     # ---------------------------------------------------------------- 详情补全
 
