@@ -69,6 +69,20 @@ class YuqingPost(EntityMixin, Base):
     )
     collect_task_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     dedup_hash: Mapped[str] = mapped_column(CHAR(40), nullable=False, comment="内容指纹，防重复导入")
+    # v1.27：评论正文独立存放。此前 B 站评论被拼进 `content`，
+    # 导致「标题 / 正文 / 评论」无法分字段审核，也无法单独统计评论面的风险。
+    comments_text: Mapped[str | None] = mapped_column(
+        Text, nullable=True, comment="评论正文（UGC 独立审核通道）"
+    )
+    # v1.27 内容审核结论：block = 已冻结（计入拦截、不计入统计、不推送预警、必须人工确认）
+    moderation_conclusion: Mapped[str] = mapped_column(
+        String(16), default="pass", server_default=text("'pass'"), nullable=False,
+        comment="pass/review/block",
+    )
+    review_status: Mapped[str] = mapped_column(
+        String(16), default="none", server_default=text("'none'"), nullable=False,
+        comment="none/pending/confirmed/rejected",
+    )
 
     __table_args__ = (
         UniqueConstraint("dedup_hash", name="uk_post_dedup"),
@@ -76,6 +90,7 @@ class YuqingPost(EntityMixin, Base):
         Index("idx_post_platform", "platform_code", "publish_time"),
         Index("idx_post_subject", "subject_id", "publish_time"),
         Index("idx_post_event", "event_id"),
+        Index("idx_post_moderation", "moderation_conclusion", "review_status"),
         Index("ft_post_title_content", "title", "content", mysql_prefix="FULLTEXT", mysql_with_parser="ngram"),
     )
 

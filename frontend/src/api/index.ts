@@ -163,6 +163,16 @@ export const analysisApi = {
   review: (eventId: string) => request<Dict>({ url: `/analysis/review/${eventId}` }),
 }
 
+// ---------------------------------------------------------------- 内容审核
+
+export const moderationApi = {
+  logs: (params: Dict) => request<PageData<Dict>>({ url: '/moderation/logs', params }),
+  stats: (params: Dict) => request<Dict>({ url: '/moderation/stats', params }),
+  pending: (params: Dict) => request<PageData<Dict>>({ url: '/moderation/pending', params }),
+  review: (postId: number, data: Dict) =>
+    request<Dict>({ url: `/moderation/${postId}/review`, method: 'POST', data }),
+}
+
 // ---------------------------------------------------------------- 看板
 
 export const dashboardApi = {

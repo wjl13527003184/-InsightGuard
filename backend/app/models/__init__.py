@@ -12,9 +12,11 @@ from app.models.alert import (
 from app.models.keyword import (
     MonitorKeywordRule,
     MonitorNegativeWord,
+    MonitorNegativeWordAlias,
     MonitorSubject,
     MonitorWhitelist,
 )
+from app.models.moderation import ModerationLog
 from app.models.post import (
     YuqingAnalysis,
     YuqingCluster,
@@ -55,6 +57,9 @@ __all__ = [
     "SysDict", "SysDictItem", "SysMessage", "SysModel", "sys_user_role", "sys_role_permission",
     # keyword
     "MonitorSubject", "MonitorNegativeWord", "MonitorKeywordRule", "MonitorWhitelist",
+    "MonitorNegativeWordAlias",
+    # moderation
+    "ModerationLog",
     # post
     "YuqingSource", "YuqingPost", "YuqingPostTerm", "YuqingAnalysis", "YuqingEvent",
     "YuqingCluster", "YuqingPropagationNode", "YuqingPropagationEdge", "YuqingFalsePositivePool",

@@ -21,7 +21,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
-from app.models.keyword import MonitorKeywordRule, MonitorNegativeWord, MonitorSubject, MonitorWhitelist
+from app.models.keyword import (
+    MonitorKeywordRule,
+    MonitorNegativeWord,
+    MonitorNegativeWordAlias,
+    MonitorSubject,
+    MonitorWhitelist,
+)
+from app.services.text_norm import Normalized, normalize, tolerant_pattern
 
 logger = get_logger(__name__)
 
@@ -77,6 +84,28 @@ class CompiledRule:
     owner_dept: str | None = None
     sense_level: int | None = None
     category: str | None = None
+    #: 变体/近义/错字写法（v1.27）：[(写法, variant_type)]
+    aliases: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
+class FieldHit:
+    """一次具体命中：落在哪个字段、哪个词、哪种写法、原文位置（v1.27）。"""
+
+    field: str
+    term: str
+    matched: str
+    variant: str
+    pos: int
+
+    def as_dict(self) -> dict:
+        return {
+            "field": self.field,
+            "term": self.term,
+            "matched": self.matched,
+            "variant": self.variant,
+            "pos": self.pos,
+        }
 
 
 @dataclass
@@ -88,10 +117,16 @@ class MatchOutcome:
     rule_id: int | None = None
     matched_words: list[str] = field(default_factory=list)
     matched_weight: float = 0.0
+    #: 不同负面词的权重和（同一词重复出现不重复计，用于审核分级）
+    unique_weight: float = 0.0
     owner_dept: str | None = None
     category: str | None = None
     reason: str = ""
     suppressed: list[str] = field(default_factory=list)
+    #: 分字段命中明细与去重后的字段/变体类型（v1.27 内容审核）
+    hits: list[FieldHit] = field(default_factory=list)
+    fields: list[str] = field(default_factory=list)
+    variants: list[str] = field(default_factory=list)
 
     def as_summary(self) -> dict:
         return {
@@ -115,21 +150,30 @@ def _required_weight(base: float, sense_level: int) -> float:
 
 @dataclass
 class _TextContext:
-    """一次匹配内复用的分词 / 断句结果（避免在每个主体词、每条规则里重复分词）。"""
+    """一次匹配内复用的分词 / 断句 / 归一化结果。
+
+    分词与断句用**原文**（否定窗口、同句判定、复合词判断都依赖原始语序），
+    查找负面词用**归一化文本**（还原「曝 光」「曝*光」「繁體」「零宽字符」等规避写法），
+    命中下标经 `norm.origin()` 映射回原文，后续判定口径不变。
+    """
 
     text: str
     segments: list[tuple[str, int, int]]
     segment_words: set[str]
     sentences: list[tuple[int, int]]
+    norm: Normalized
+    field_spans: tuple[tuple[str, int, int], ...] = ()
 
     @classmethod
-    def of(cls, text: str) -> "_TextContext":
+    def of(cls, text: str, field_spans: tuple[tuple[str, int, int], ...] = ()) -> "_TextContext":
         segments = segment(text)
         return cls(
             text=text,
             segments=segments,
             segment_words={word for word, _, _ in segments},
             sentences=split_sentences(text),
+            norm=normalize(text),
+            field_spans=field_spans,
         )
 
     def sentence_of(self, pos: int) -> tuple[int, int]:
@@ -138,6 +182,37 @@ class _TextContext:
             if span[0] <= pos < span[1]:
                 return span
         return (0, len(self.text))
+
+    def field_of(self, pos: int) -> str:
+        """命中位置属于哪个字段（title / content / comments）。"""
+        for name, start, end in self.field_spans:
+            if start <= pos < end:
+                return name
+        return "content"
+
+
+def _compose_text(
+    title: str | None,
+    content: str | None,
+    comments: str | None = None,
+) -> tuple[str, tuple[tuple[str, int, int], ...]]:
+    """拼出审核全文并记录字段区间（v1.27 分字段审核）。
+
+    返回值第二项形如 `(("title", 0, 12), ("content", 13, 120), ("comments", 121, 200))`，
+    命中位置落在哪个区间就归属哪个字段。用「。」连接，与 v1.9 的
+    `f"{title}。{content}"` 完全一致，历史行为不变。
+    """
+    parts: list[str] = []
+    spans: list[tuple[str, int, int]] = []
+    offset = 0
+    for name, value in (("title", title), ("content", content), ("comments", comments)):
+        segment_text = (value or "").strip()
+        if not segment_text:
+            continue
+        parts.append(segment_text)
+        spans.append((name, offset, offset + len(segment_text)))
+        offset += len(segment_text) + 1
+    return "。".join(parts), tuple(spans)
 
 
 class KeywordMatcher:
@@ -177,6 +252,21 @@ class KeywordMatcher:
                 )
             ).scalars()
         }
+        # 变体 / 近义 / 错字写法（v1.27）：按负面词聚合，命中权重沿用主词
+        alias_map: dict[int, list[tuple[str, str]]] = {}
+        alias_rows = db.execute(
+            select(MonitorNegativeWordAlias).where(
+                MonitorNegativeWordAlias.deleted_at.is_(None),
+                MonitorNegativeWordAlias.is_enabled == 1,
+            )
+        ).scalars()
+        for alias_row in alias_rows:
+            text = (alias_row.alias or "").strip()
+            if text:
+                alias_map.setdefault(alias_row.word_id, []).append(
+                    (text, alias_row.variant_type or "synonym")
+                )
+
         rules: list[CompiledRule] = []
         rows = db.execute(
             select(MonitorKeywordRule).where(
@@ -207,6 +297,7 @@ class KeywordMatcher:
                     owner_dept=subject.owner_dept,
                     sense_level=subject.sense_level,
                     category=word.category,
+                    aliases=alias_map.get(word.id, []),
                 )
             )
         whitelist = list(
@@ -237,6 +328,39 @@ class KeywordMatcher:
             idx = text.find(needle, idx + max(1, len(needle)))
         return positions
 
+    def _find_occurrences(
+        self,
+        ctx: "_TextContext",
+        word: str,
+        aliases: list[tuple[str, str]] | None = None,
+    ) -> list[tuple[int, str, str]]:
+        """在归一化文本里定位词及其变体，返回 [(原文位置, 变体类型, 命中片段)]（v1.27）。
+
+        归一化还原插字符/全半角/零宽/繁体；`inserted` 变体额外容忍插汉字（「曝个光」）。
+        命中的位置统一换算回原文，后续否定/同句/窗口/白名单判定口径不变。
+        """
+        found: list[tuple[int, str, str]] = []
+        seen: set[int] = set()
+        for needle, variant in [(word, "exact"), *(aliases or [])]:
+            if not needle:
+                continue
+            idx = ctx.norm.text.find(needle)
+            while idx != -1:
+                pos = ctx.norm.origin(idx)
+                if pos not in seen:
+                    seen.add(pos)
+                    found.append((pos, variant, needle))
+                idx = ctx.norm.text.find(needle, idx + max(1, len(needle)))
+        pattern = tolerant_pattern(word)
+        if pattern is not None:
+            for match in pattern.finditer(ctx.norm.text):
+                pos = ctx.norm.origin(match.start())
+                if pos in seen:
+                    continue
+                seen.add(pos)
+                found.append((pos, "inserted", match.group(0)))
+        return sorted(found)
+
     @staticmethod
     def _is_foreign_compound(neg_pos: int, word: str, segments: list[tuple[str, int, int]]) -> bool:
         """判断负面词是否只是某个「语义不同」的复合词的一部分。
@@ -252,18 +376,39 @@ class KeywordMatcher:
             return word_end != end
         return False
 
-    def match(self, title: str, content: str) -> MatchOutcome:
+    def fingerprint(self) -> str:
+        """规则指纹（规则条数 + 词表/变体哈希），写入审核流水用于追溯「当时哪版规则」（v1.27）。"""
+        import hashlib
+
+        parts = [
+            "|".join(
+                [
+                    str(rule.subject_id),
+                    rule.negative_word,
+                    f"{rule.weight:.2f}",
+                    ",".join(alias for alias, _variant in rule.aliases),
+                ]
+            )
+            for rule in self.rules
+        ]
+        digest = hashlib.sha1("\n".join(sorted(parts)).encode("utf-8")).hexdigest()[:8]
+        return f"r{len(self.rules)}-{digest}"
+
+    def match(self, title: str, content: str, comments: str | None = None) -> MatchOutcome:
         """返回权重最高的命中主体；无命中时说明被抑制的原因。
 
         实现分三层，便于单测与替换：
-          `_TextContext`（分词/断句一次算好）→ `_match_subject`（单主体聚合打分）
+          `_TextContext`（分词/断句/归一化一次算好）→ `_match_subject`（单主体聚合打分）
           → `_accept_hit`（单次负面词出现的否定/复合词/窗口/疑问句/白名单判定）。
+
+        v1.27：`comments` 成为独立的第三字段，命中结果带 `fields`，能回答
+        「风险是在标题、正文还是评论里」。
         """
-        text = f"{title or ''}。{content or ''}"
+        text, field_spans = _compose_text(title, content, comments)
         if not text.strip() or not self.rules:
             return MatchOutcome(hit=False, reason="无可用规则或正文为空")
 
-        ctx = _TextContext.of(text)
+        ctx = _TextContext.of(text, field_spans)
         best: MatchOutcome | None = None
         suppressed: list[str] = []
 
@@ -293,14 +438,15 @@ class KeywordMatcher:
         tokens = list(dict.fromkeys(token for rule in group for token in rule.subject_tokens))
         subject_positions: list[int] = []
         for token in tokens:
-            if token in ctx.text:
-                subject_positions.extend(self._find_all(ctx.text, token))
+            subject_positions.extend(pos for pos, _variant, _matched in self._find_occurrences(ctx, token))
         if not subject_positions:
             return None
         subject_sentences = {ctx.sentence_of(pos) for pos in subject_positions}
 
         matched_words: list[str] = []
         weight_sum = 0.0
+        unique_weight = 0.0
+        hits: list[FieldHit] = []
         matched_rule_id: int | None = None
         min_weight_base = 0.0
         sense_override: int | None = None
@@ -310,13 +456,30 @@ class KeywordMatcher:
             if sense_override is None:
                 sense_override = rule.sense_level
 
-            for neg_pos in self._find_all(ctx.text, rule.negative_word):
-                if not self._accept_hit(ctx, rule, neg_pos, subject_positions, subject_sentences, suppressed):
+            for neg_pos, variant, matched_text in self._find_occurrences(
+                ctx, rule.negative_word, rule.aliases
+            ):
+                if not self._accept_hit(
+                    ctx, rule, neg_pos, subject_positions, subject_sentences, suppressed, variant
+                ):
                     continue
                 if rule.negative_word not in matched_words:
                     matched_words.append(rule.negative_word)
+                    unique_weight += rule.weight
                 weight_sum += rule.weight
                 matched_rule_id = matched_rule_id or rule.rule_id
+                # 原文里不连续（靠归一化还原）时标 `normalized`，让流水看得出命中方式
+                raw_exact = ctx.text[neg_pos:neg_pos + len(rule.negative_word)] == rule.negative_word
+                variant_label = variant if (variant != "exact" or raw_exact) else "normalized"
+                hits.append(
+                    FieldHit(
+                        field=ctx.field_of(neg_pos),
+                        term=rule.negative_word,
+                        matched=matched_text,
+                        variant=variant_label,
+                        pos=neg_pos,
+                    )
+                )
 
         if not matched_words:
             return None
@@ -332,9 +495,13 @@ class KeywordMatcher:
             rule_id=matched_rule_id,
             matched_words=matched_words,
             matched_weight=round(weight_sum, 2),
+            unique_weight=round(unique_weight, 2),
             owner_dept=group[0].owner_dept,
             category=group[0].category,
             reason="命中「主体词 + 负面词」组合",
+            hits=hits,
+            fields=list(dict.fromkeys(hit.field for hit in hits)),
+            variants=list(dict.fromkeys(hit.variant for hit in hits)),
         )
 
     def _accept_hit(
@@ -345,6 +512,7 @@ class KeywordMatcher:
         subject_positions: list[int],
         subject_sentences: set[tuple[int, int]],
         suppressed: list[str],
+        variant: str = "exact",
     ) -> bool:
         """单次负面词出现是否构成有效命中；被抑制时把原因记入 `suppressed`。"""
         # 否定优先判定：命中否定视为正向/中性表达，直接跳过
@@ -352,8 +520,13 @@ class KeywordMatcher:
             suppressed.append(f"否定:{rule.negative_word}")
             return False
 
-        if rule.negative_word not in ctx.segment_words and self._is_foreign_compound(
-            neg_pos, rule.negative_word, ctx.segments
+        # 复合词抑制只在「原文里连续出现该词」时判定：归一化命中（「曝 光」「曝*光」）
+        # 与插字命中（「曝个光」）在原文里本就被拆开，按分词边界判复合词会全部误杀
+        raw_exact = ctx.text[neg_pos:neg_pos + len(rule.negative_word)] == rule.negative_word
+        if (
+            raw_exact
+            and rule.negative_word not in ctx.segment_words
+            and self._is_foreign_compound(neg_pos, rule.negative_word, ctx.segments)
         ):
             suppressed.append(f"复合词:{rule.negative_word}")
             return False

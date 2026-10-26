@@ -64,6 +64,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '预警中心', permission: 'alert:view', icon: 'Bell' },
       },
       {
+        path: 'moderation',
+        name: 'moderation',
+        component: () => import('@/views/ModerationView.vue'),
+        meta: { title: '内容审核', permission: 'moderation:log', icon: 'Checked' },
+      },
+      {
         path: 'report',
         name: 'report',
         component: () => import('@/views/ReportCenterView.vue'),

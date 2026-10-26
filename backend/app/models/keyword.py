@@ -78,6 +78,37 @@ class MonitorKeywordRule(EntityMixin, Base):
     )
 
 
+class MonitorNegativeWordAlias(EntityMixin, Base):
+    """负面词的变体 / 近义 / 错字写法（v1.27 内容审核）。
+
+    用于识别规避写法与同义表达：
+      - `synonym` 近义：曝光 → 揭露 / 爆料（语义等价，权重沿用主词）
+      - `variant` 变体：曝光 → 曝 光 / 曝*光（归一化已能还原大部分，这里覆盖拆字表达）
+      - `typo`    错字：投诉 → 投述 / 投宿（同音或形近误写）
+
+    命中后 `variant_type` 会写入审核流水，便于观察「靠哪个变体抓到的」。
+    """
+
+    __tablename__ = "monitor_negative_word_alias"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    word_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("monitor_negative_word.id"), nullable=False, comment="所属负面词"
+    )
+    alias: Mapped[str] = mapped_column(String(64), nullable=False, comment="变体/近义写法")
+    variant_type: Mapped[str] = mapped_column(
+        String(16), default="synonym", nullable=False, comment="synonym/variant/typo"
+    )
+    is_enabled: Mapped[int] = mapped_column(SmallInteger, default=1, nullable=False)
+    hit_count: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    last_hit_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("word_id", "alias", name="uk_alias_word_alias"),
+        Index("idx_alias_enabled", "is_enabled", "deleted_at"),
+    )
+
+
 class MonitorWhitelist(EntityMixin, Base):
     """全局白名单短语：命中即豁免，不入库。"""
 

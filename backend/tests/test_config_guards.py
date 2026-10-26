@@ -33,19 +33,25 @@ def test_alert_tiers_are_monotonic_and_cover_100():
 
 
 def test_effective_conditions_covers_valid_data_scope():
-    """口径函数必须返回「未软删除 ∧ 非误报」，带时间窗时再叠加左闭右开两条。"""
+    """口径函数必须返回「未软删除 ∧ 非误报 ∧ 未被审核冻结」，带时间窗再叠加左闭右开两条。
+
+    v1.27 起有效数据多了「非冻结」一条（block = 对外等同拦截，见 stats 模块说明）。
+    """
     from datetime import datetime
 
     from app.services import stats
 
     base = stats.effective_conditions()
-    assert len(base) == 2
+    assert len(base) == 3
 
     windowed = stats.effective_conditions(datetime(2026, 1, 1), datetime(2026, 1, 2))
-    assert len(windowed) == 4
+    assert len(windowed) == 5
 
     wide = stats.effective_conditions(include_false_positive=True)
-    assert len(wide) == 1
+    assert len(wide) == 2
+
+    everything = stats.effective_conditions(include_false_positive=True, include_blocked=True)
+    assert len(everything) == 1
 
 
 def test_post_service_reexports_same_condition_builders():

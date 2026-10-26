@@ -56,6 +56,13 @@ export const MENU: MenuItem[] = [
     permission: 'report:view',
   },
   {
+    code: 'moderation',
+    title: '内容审核',
+    icon: 'Checked',
+    path: '/moderation',
+    permission: 'moderation:log',
+  },
+  {
     code: 'system',
     title: '系统管理',
     icon: 'Setting',
@@ -78,6 +85,7 @@ export const MODULE_TITLES: Record<string, string> = {
   monitor: '监控列表',
   analysis: '分析详情',
   alert: '预警中心',
+  moderation: '内容审核',
   report: '报表中心',
   system: '系统管理',
   search: '检索中心',

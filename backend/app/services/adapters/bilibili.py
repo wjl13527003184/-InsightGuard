@@ -255,7 +255,9 @@ class BilibiliAdapter(BaseAdapter):
             if not texts:
                 continue
             extra = " / ".join(texts)[:limit_chars]
-            post.content = f"{post.content or post.title} 【评论】{extra}"[:5000]
+            # v1.27：评论独立成字段，不再拼进正文——审核需要分字段定位（标题/正文/评论），
+            # 也让「评论面风险」可单独统计与单独配阈值
+            post.comments_text = extra
             filled += 1
         self.metrics.comments = filled
         if filled:

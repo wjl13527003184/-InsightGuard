@@ -23,6 +23,7 @@ MODULES: list[tuple[str, str]] = [
     ("keywords", "舆情关键词与触发规则"),
     ("collect", "数据采集与导入任务"),
     ("posts", "舆情监控列表与处置"),
+    ("moderation", "内容审核：审核流水与人工复核"),
     ("analysis", "情感分析 / 聚类 / 传播图谱 / 向量"),
     ("dashboard", "数据看板"),
     ("search", "关键词与语义搜索"),

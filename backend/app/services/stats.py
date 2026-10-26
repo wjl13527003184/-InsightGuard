@@ -1,7 +1,12 @@
 """统计口径的唯一来源（AGENTS.md 硬性约束 #2）。
 
-**有效数据 = 未软删除 ∧ 非误报**，即 `YuqingPost.deleted_at IS NULL AND
-YuqingAnalysis.is_false_positive = 0`（对应规约 R-03 / C-12）。
+**有效数据 = 未软删除 ∧ 非误报 ∧ 未被审核冻结**，即
+`YuqingPost.deleted_at IS NULL AND YuqingPost.moderation_conclusion <> 'block'
+AND YuqingAnalysis.is_false_positive = 0`（对应规约 R-03 / C-12；冻结口径见 v1.27）。
+
+关于 `review`（待复核）：**仍计入有效数据**——内容是真实采集到的，只是判定尚未由人工确认，
+把它排除会让看板数字随复核进度跳动；它的差异只体现在「不推送预警」。
+只有 `block`（已冻结）被排除，因为冻结的语义就是「对外等同拦截」。
 
 为什么单独成模块：`post_service` 与 `analysis_service` / `cluster_service` 之间存在
 互相依赖，若把口径函数放在 `post_service` 里，后两者引用它就会形成循环导入。
@@ -20,12 +25,30 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import or_
+
 from app.models.post import YuqingAnalysis, YuqingPost
 
+#: 审核冻结标记（与 moderation_service.BLOCK 同值；此处不 import service 以避免循环依赖）
+BLOCKED_CONCLUSION = "block"
 
-def valid_conditions(include_false_positive: bool = False) -> list[Any]:
-    """有效数据过滤：未软删除（是否排除误报由参数控制）。"""
+
+def valid_conditions(
+    include_false_positive: bool = False, include_blocked: bool = False
+) -> list[Any]:
+    """有效数据过滤：未软删除（是否排除误报 / 冻结由参数控制）。
+
+    冻结条件用 `IS NULL OR <> 'block'` 而不是直接 `<> 'block'`：v1.27 之前的存量行
+    该列可能为 NULL，而 `NULL <> 'block'` 在 SQL 里是 NULL，会把存量数据全部漏掉。
+    """
     conds: list[Any] = [YuqingPost.deleted_at.is_(None)]
+    if not include_blocked:
+        conds.append(
+            or_(
+                YuqingPost.moderation_conclusion.is_(None),
+                YuqingPost.moderation_conclusion != BLOCKED_CONCLUSION,
+            )
+        )
     if not include_false_positive:
         conds.append(YuqingAnalysis.is_false_positive == 0)
     return conds
@@ -36,14 +59,15 @@ def effective_conditions(
     end: datetime | None = None,
     *,
     include_false_positive: bool = False,
+    include_blocked: bool = False,
 ) -> list[Any]:
-    """统计口径的唯一入口：未软删除 ∧ 非误报（+ 可选左闭右开时间窗）。
+    """统计口径的唯一入口：未软删除 ∧ 非误报 ∧ 未冻结（+ 可选左闭右开时间窗）。
 
     时间窗基于 `YuqingPost.collect_time`，区间左闭右开（EDGE-021）。
 
     调用前提：查询的 FROM / JOIN 必须同时包含 `YuqingPost` 与 `YuqingAnalysis`。
     """
-    conds = valid_conditions(include_false_positive)
+    conds = valid_conditions(include_false_positive, include_blocked)
     if start is not None and end is not None:
         conds.extend([YuqingPost.collect_time >= start, YuqingPost.collect_time < end])
     return conds

@@ -97,6 +97,14 @@ PERMISSION_TREE: list[dict] = [
         ],
     },
     {
+        "code": "moderation", "name": "内容审核", "type": "menu", "route": "/moderation",
+        "icon": "Checked", "sort": 45,
+        "children": [
+            {"code": "moderation:log", "name": "审核日志", "type": "api", "sort": 1},
+            {"code": "moderation:review", "name": "人工复核", "type": "button", "sort": 2},
+        ],
+    },
+    {
         "code": "report", "name": "报表中心", "type": "menu", "route": "/report", "icon": "Document", "sort": 50,
         "children": [
             {"code": "report:view", "name": "查看报表", "type": "api", "sort": 1},
@@ -140,6 +148,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "monitor", "monitor:list", "monitor:task", "monitor:archive",
         "post:update", "post:batch", "post:false-positive", "post:export",
         "collect:import", "collect:generate", "collect:task", "search:semantic",
+        "moderation", "moderation:log", "moderation:review",
         "analysis", "analysis:view", "analysis:emotion", "analysis:cluster", "analysis:propagation",
         "alert", "alert:view",
         "report", "report:view", "report:create", "report:download",
@@ -149,6 +158,7 @@ ROLE_PERMISSIONS: dict[str, list[str]] = {
         "dashboard", "dashboard:view",
         "monitor", "monitor:list", "monitor:task", "monitor:archive",
         "post:update", "post:false-positive", "search:semantic",
+        "moderation", "moderation:log", "moderation:review",
         "analysis", "analysis:view", "analysis:propagation",
         "alert", "alert:view", "alert:ack",
         "dispatch", "dispatch:create", "dispatch:update", "dispatch:archive", "dispatch:review",

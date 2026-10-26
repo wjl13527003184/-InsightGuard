@@ -236,6 +236,14 @@ class Settings(BaseSettings):
     # 实测：单次 LLM 复核约 3s，60 条造数逐条调用需 115s，抽样 5 条约 16s。
     INGEST_LLM_MAX_PER_TASK: int = 5
 
+    # ---------- 内容审核分级阈值（v1.27） ----------
+    # 判定用的是「不同负面词的权重和」（同一词重复出现不重复计），不是出现次数：
+    #   weight ≥ BLOCK  → block（入库但冻结：不计统计、不推预警、必须人工确认）
+    #   weight ≥ REVIEW → review（入库并挂起复核：不推预警，人工确认后放行）
+    # 可在系统配置 sys_config 覆盖：moderation_block_weight / moderation_review_weight。
+    MODERATION_BLOCK_WEIGHT: float = 3.6
+    MODERATION_REVIEW_WEIGHT: float = 1.8
+
     # ---------- 派生属性 ----------
     @property
     def database_url(self) -> str:

@@ -52,6 +52,9 @@ class RawPost:
     # 微信文章写 content_type="article"，阅读量/在看数等进 extra（落 yuqing_post.ext_json）。
     content_type: str = "post"
     extra: dict[str, Any] | None = None
+    # v1.27：评论正文独立字段（UGC 第三审核通道）。此前 B 站评论被拼进 content，
+    # 导致「评论里的风险」只能算作正文风险，无法分字段定位与分策略处置。
+    comments_text: str | None = None
 
 
 @dataclass
@@ -76,6 +79,9 @@ class IngestStats:
     alerts: int = 0
     #: 本任务中实际走 LLM 复核的条数（受 `INGEST_LLM_MAX_PER_TASK` 额度约束）
     llm_used: int = 0
+    #: v1.27 审核分级：冻结（block）与挂起复核（review）的条数，便于任务结束后一眼看出拦截量
+    blocked: int = 0
+    pending_review: int = 0
     errors: list[RowError] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -88,6 +94,9 @@ class IngestStats:
             "skipped": self.skipped,
             "alerts": self.alerts,
             "llmReviewed": self.llm_used,
+            # v1.27：审核分级结果，任务详情页可直接看到「拦截了多少、挂起多少」
+            "blocked": self.blocked,
+            "pendingReview": self.pending_review,
             "errors": [item.as_dict() for item in self.errors[:500]],
         }
 

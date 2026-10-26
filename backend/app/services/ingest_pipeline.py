@@ -30,7 +30,7 @@ from app.core.timeutil import now
 from app.models.keyword import MonitorNegativeWord, MonitorSubject
 from app.models.post import YuqingPost, YuqingPostTerm, YuqingSource
 from app.models.task import CollectTask
-from app.services import alert_service, analysis_service, event_service
+from app.services import alert_service, analysis_service, event_service, moderation_service
 from app.services.ingest_parser import MAX_TITLE, IngestStats, RawPost
 from app.services.matcher import KeywordMatcher, MatchOutcome, segment
 
@@ -121,7 +121,8 @@ def _select_candidates(
             stats.skipped += 1
             continue
 
-        match = matcher.match(post.title, post.content)
+        # v1.27：标题 / 正文 / 评论三通道一起审核，命中结果带字段归属
+        match = matcher.match(post.title, post.content, post.comments_text)
         if not match.hit:
             stats.unmatched += 1
             continue
@@ -157,8 +158,9 @@ def _write_candidate(
     term_rows: list[dict[str, Any]],
     subject_counter: dict[int, int],
     word_counter: dict[str, int],
+    rule_version: str = "",
 ) -> None:
-    """单条落库：SAVEPOINT 隔离 → 分析 → 事件 → 倒排行 → 预警 → 命中计数。"""
+    """单条落库：SAVEPOINT 隔离 → 分析 → 事件 → 倒排行 → 审核判定 → 预警 → 命中计数。"""
     post, match = candidate.post, candidate.match
     entity = YuqingPost(
         event_id=candidate.event_id,
@@ -173,6 +175,7 @@ def _write_candidate(
         likes=post.likes,
         comments=post.comments,
         shares=post.shares,
+        comments_text=post.comments_text,
         subject_id=match.subject_id,
         matched_rule_id=match.rule_id,
         matched_words=",".join(match.matched_words)[:512],
@@ -199,24 +202,52 @@ def _write_candidate(
         owner_dept=match.owner_dept,
         use_llm=use_llm,
     )
-    event_service.upsert_event(
-        db,
-        event_id=candidate.event_id,
-        subject_id=match.subject_id,
-        title=post.title or post.content[:60],
-        platform_code=post.platform_code,
-        publish_time=candidate.publish_time,
-        risk_score=analysis.risk_score,
+
+    # v1.27 内容审核分级：规则权重 + 语义复核结论 → pass / review / block
+    llm_negative = bool((analysis.risk_dimension_json or {}).get("isNegative", True))
+    decision = moderation_service.evaluate(match, llm_negative=llm_negative, db=db)
+    entity.moderation_conclusion = decision.conclusion
+    entity.review_status = (
+        moderation_service.REVIEW_PENDING if decision.needs_human else moderation_service.REVIEW_NONE
     )
-    term_rows.extend(build_term_rows(entity.id, post))
+    moderation_service.record(
+        db,
+        post=entity,
+        match=match,
+        decision=decision,
+        title=post.title,
+        content=post.content,
+        comments=post.comments_text,
+        risk_score=analysis.risk_score,
+        llm_model=analysis.model_version,
+        rule_version=rule_version,
+    )
+
+    # 冻结内容不进事件聚合与倒排检索：它对内可追溯，但对外表现与「已拦截」一致
+    if not decision.frozen:
+        event_service.upsert_event(
+            db,
+            event_id=candidate.event_id,
+            subject_id=match.subject_id,
+            title=post.title or post.content[:60],
+            platform_code=post.platform_code,
+            publish_time=candidate.publish_time,
+            risk_score=analysis.risk_score,
+        )
+        term_rows.extend(build_term_rows(entity.id, post))
 
     stats.inserted += 1
+    if decision.frozen:
+        stats.blocked += 1
+    elif decision.conclusion == moderation_service.REVIEW:
+        stats.pending_review += 1
     if match.subject_id:
         subject_counter[match.subject_id] = subject_counter.get(match.subject_id, 0) + 1
     for word in match.matched_words:
         word_counter[word] = word_counter.get(word, 0) + 1
 
-    if trigger_alert:
+    # 待复核 / 冻结内容一律不推送预警：未经人工确认的判定不应触发对外动作
+    if trigger_alert and decision.conclusion == moderation_service.PASS:
         result = alert_service.trigger(
             db, post=entity, risk_score=analysis.risk_score, subject_id=match.subject_id
         )
@@ -292,6 +323,7 @@ def ingest_batch(
             term_rows=term_rows,
             subject_counter=subject_counter,
             word_counter=word_counter,
+            rule_version=matcher.fingerprint(),
         )
 
     if term_rows:
