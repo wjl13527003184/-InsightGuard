@@ -54,12 +54,15 @@ CHUNK_SIZE = 200
 #: 适配器处于 running 超过该分钟数视为上次异常遗留：允许重跑，并在列表展示为 timeout
 RUNNING_TIMEOUT_MINUTES = 30
 
+#: 调度器巡检间隔（分钟）。排期相位必须与它对齐，否则槽位会落在两次巡检之间被跳过。
+PATROL_MINUTES = 5
+
 
 # ---------------------------------------------------------------- 采集适配器协议
 
 
 class CollectAdapter(Protocol):
-    """采集适配器接口（FR-006）：本期只定义协议与占位实现，不做真实抓取。"""
+    """采集适配器接口（FR-006）：真实实现在 app/services/adapters，此处只约定协议。"""
 
     code: str
 
@@ -130,29 +133,51 @@ def set_adapter_enabled(db: Session, code: str, enabled: bool) -> dict[str, Any]
     return adapter_to_dict(row)
 
 
-def _cron_interval_minutes(cron_expr: str | None) -> int:
-    """把调度表达式解析为最小间隔分钟数（v1.9 简化口径）。
+def _cron_plan(cron_expr: str | None) -> tuple[int, int | None]:
+    """把调度表达式解析为 (最小间隔分钟, 相位分钟)，v1.24 起支持「固定槽位」。
 
-    支持 `*/N * * * *`（每 N 分钟）；`M * * * *`（每小时第 M 分钟）与其余
-    无法解析的表达式一律按 60 分钟兜底。
+    支持的写法（只看分钟字段）：
+      - `*/N * * * *`   → 每 N 分钟，相位 0（N 能整除 60 时对齐整点/半点）
+      - `M * * * *`     → 每小时第 M 分钟
+      - `M-N/k * * * *` → 从第 M 分钟起每 k 分钟（如 `10-59/30` = :10 / :40）
+      - `M/k * * * *`   → 同上，起始分钟可省略（如 `0/30`）
+    相位为 None 表示不约束落点、只按「距上次运行时长」判定；间隔无法整除 60
+    （如 `*/45`）时也退化为该口径，避免槽位计算出现 45 + 15 分钟的错位。
+    空串与带小时/日期约束的写法按 60 分钟兜底（与 v1.9 口径一致）。
     """
-    text = (cron_expr or "").strip()
-    if not text:
-        return 60
-    fields = text.split()
+    fields = (cron_expr or "").strip().split()
     if not fields:
-        return 60
+        return 60, None
     first = fields[0]
-    if first.startswith("*/"):
-        try:
-            return max(1, int(first[2:]))
-        except ValueError:
-            return 60
-    return 60
+    if "/" in first:
+        head, _, step = first.partition("/")
+        if not step.isdigit() or int(step) <= 0:
+            return 60, None
+        interval = int(step)
+        start = head.split("-")[0]
+        phase = int(start) if start.isdigit() else 0
+    elif first.isdigit() and 0 <= int(first) < 60:
+        interval, phase = 60, int(first)
+    else:
+        return 60, None
+    if interval > 60 or 60 % interval != 0:
+        return interval, None
+    return interval, phase % interval
+
+
+def _last_slot(current, interval: int, phase: int):
+    """`current` 之前（含）最近的一个排期槽位时间；仅在间隔整除 60 时使用。"""
+    base = current.replace(second=0, microsecond=0)
+    return base - timedelta(minutes=(base.minute - phase) % interval)
 
 
 def _adapter_is_due(row) -> bool:
-    """判断适配器是否到期可跑：启用 + 已注册 + 距上次运行超过 cron 间隔 + 无进行中的运行。"""
+    """判断适配器是否到期可跑：启用 + 已注册 + 上一轮已结束 + 本槽位还没跑过。
+
+    v1.24：cron 带相位时按「槽位」判定，而不是「距上次运行 ≥ 间隔」——若上一次
+    落在 10:12（巡检延迟），11:10 的槽位仍然会跑，不会逐轮漂移；巡检错过槽位时
+    由下一个巡检周期补跑（`last_run_at` 仍早于该槽位）。
+    """
     if not row.is_enabled or row.code not in _ADAPTERS:
         return False
     current = now()
@@ -161,9 +186,12 @@ def _adapter_is_due(row) -> bool:
         if (current - row.last_run_at).total_seconds() < RUNNING_TIMEOUT_MINUTES * 60:
             return False
     if row.last_run_at is None:
+        # 首次运行不等槽位（否则登记后要空等近一小时）；串行池 + 抖动保证不并发
         return True
-    minutes = _cron_interval_minutes(row.cron_expr)
-    return (current - row.last_run_at).total_seconds() >= minutes * 60
+    interval, phase = _cron_plan(row.cron_expr)
+    if phase is None:
+        return (current - row.last_run_at).total_seconds() >= interval * 60
+    return row.last_run_at < _last_slot(current, interval, phase)
 
 
 def due_adapter_codes() -> list[str]:

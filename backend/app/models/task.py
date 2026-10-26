@@ -138,7 +138,7 @@ class YuqingStatDaily(EntityMixin, Base):
 
 
 class CollectAdapter(EntityMixin, Base):
-    """采集适配器占位（FR-006）：本期仅登记配置与调度表达式，不实现真实抓取。"""
+    """采集适配器登记（FR-006）：只登记已实现真实抓取的适配器，不含占位条目（v1.24）。"""
 
     __tablename__ = "collect_adapter"
 

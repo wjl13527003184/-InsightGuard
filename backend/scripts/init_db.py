@@ -268,12 +268,9 @@ DICTS: dict[str, list[dict]] = {
     ],
 }
 
-ADAPTERS: list[dict] = [
-    {"name": "微博公开数据适配器", "code": "weibo_adapter", "cls": "app.collectors.weibo:WeiboAdapter", "cron": "*/30 * * * *", "note": "本期仅登记占位，不实现真实抓取（合规与稳定性考虑）"},
-    {"name": "贴吧公开数据适配器", "code": "tieba_adapter", "cls": "app.collectors.tieba:TiebaAdapter", "cron": "*/30 * * * *", "note": "本期仅登记占位，不实现真实抓取"},
-    {"name": "小红书公开数据适配器", "code": "xhs_adapter", "cls": "app.collectors.xhs:XhsAdapter", "cron": "0 * * * *", "note": "本期仅登记占位，不实现真实抓取"},
-    {"name": "校园墙导入适配器", "code": "campus_import", "cls": "app.collectors.import_adapter:ImportAdapter", "cron": "", "note": "由导入任务驱动"},
-]
+# v1.24：不再预置采集适配器占位行。适配器由 scripts/seed_social_adapters.py 统一登记
+# （登记 + 清理未注册行 + 同步排期），未实现真实抓取的平台不进入「采集管理」，
+# 避免出现「只能看不能跑」的占位条目。
 
 
 # ---------------------------------------------------------------- 步骤
@@ -578,24 +575,6 @@ def seed_dicts(db) -> None:
     db.flush()
 
 
-def seed_adapters(db) -> None:
-    for item in ADAPTERS:
-        exists = db.execute(
-            select(CollectAdapter).where(
-                CollectAdapter.code == item["code"], CollectAdapter.deleted_at.is_(None)
-            )
-        ).scalar_one_or_none()
-        if exists:
-            continue
-        db.add(
-            CollectAdapter(
-                name=item["name"], code=item["code"], adapter_class=item["cls"],
-                cron_expr=item["cron"], is_enabled=0, note=item["note"],
-            )
-        )
-    db.flush()
-
-
 def verify_password_login(db) -> None:
     """自检：确认默认账号可登录（避免哈希实现不一致导致登录失败）。"""
     from app.core.security import verify_password
@@ -628,7 +607,6 @@ def main() -> None:
         seed_alert_rules(db)
         seed_duty(db)
         seed_dicts(db)
-        seed_adapters(db)
         created = config_service.ensure_defaults(db)
         verify_password_login(db)
         db.commit()

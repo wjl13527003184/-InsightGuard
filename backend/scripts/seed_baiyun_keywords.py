@@ -36,6 +36,7 @@ from app.models import (  # noqa: E402
     MonitorWhitelist,
     YuqingSource,
 )
+from app.services.adapters.schedule import cron_for  # noqa: E402
 from app.services.matcher import invalidate_matcher  # noqa: E402
 
 # ---------------------------------------------------------------- 主题定义
@@ -116,11 +117,11 @@ NEW_SOURCES: list[tuple[str, str, str, str]] = [
     ("news_media", "新闻媒体", "media", "1.3"),
 ]
 
-# 已实现的真实采集适配器（code, name, class, cron）
-REAL_ADAPTERS: list[tuple[str, str, str, str]] = [
-    ("bilibili", "B站公开搜索适配器", "app.services.adapters.bilibili:BilibiliAdapter", "*/30 * * * *"),
-    ("tieba", "贴吧公开搜索适配器", "app.services.adapters.tieba:TiebaAdapter", "*/30 * * * *"),
-    ("baidu_news", "百度资讯搜索适配器", "app.services.adapters.baidu_news:BaiduNewsAdapter", "*/30 * * * *"),
+# 已实现的真实采集适配器（code, name, class）；cron 取统一排期，避免脚本间出现两个口径
+REAL_ADAPTERS: list[tuple[str, str, str]] = [
+    ("bilibili", "B站公开搜索适配器", "app.services.adapters.bilibili:BilibiliAdapter"),
+    ("tieba", "贴吧公开搜索适配器", "app.services.adapters.tieba:TiebaAdapter"),
+    ("baidu_news", "百度资讯搜索适配器", "app.services.adapters.baidu_news:BaiduNewsAdapter"),
 ]
 
 
@@ -258,7 +259,8 @@ def seed(db, dry_run: bool) -> None:
             print(f"[OK] 来源平台：新增 {name}({code})")
 
     # 6. 适配器登记
-    for code, name, cls, cron in REAL_ADAPTERS:
+    for code, name, cls in REAL_ADAPTERS:
+        cron = cron_for(code)
         row = db.execute(
             select(CollectAdapter).where(
                 CollectAdapter.code == code, CollectAdapter.deleted_at.is_(None)

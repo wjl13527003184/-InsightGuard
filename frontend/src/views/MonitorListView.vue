@@ -274,8 +274,9 @@
     <!-- 采集管理弹窗 -->
     <el-dialog v-model="collectManagerVisible" title="采集管理（爬虫）" width="min(900px, 94vw)">
       <div class="yq-muted mb10">
-        「自动采集」开启后，调度器每 5 分钟巡检一次，按各适配器的调度周期自动抓取；
-        「立即采集」手动执行一次（含 LLM 语义复核，约 1~3 分钟）。来源会按结果链接归一为真实平台。
+        「自动采集」开启后，调度器每 5 分钟巡检一次，按各适配器的错峰槽位串行抓取（整点一轮、
+        每 10 分钟一个平台，互不重叠）；「立即采集」手动执行一次（含 LLM 语义复核，约 1~3 分钟）。
+        来源会按结果链接归一为真实平台。
       </div>
       <el-table
         :data="adapters"
@@ -285,9 +286,11 @@
       >
         <el-table-column prop="name" label="适配器" min-width="180" show-overflow-tooltip />
         <el-table-column prop="code" label="编码" width="130" show-overflow-tooltip />
-        <el-table-column label="调度周期" width="115">
+        <el-table-column label="调度周期" width="135">
           <template #default="{ row }">
-            <span class="yq-muted collect-nowrap">{{ row.cronExpr || '手动' }}</span>
+            <el-tooltip :content="row.cronExpr || '手动触发'" placement="top">
+              <span class="yq-muted collect-nowrap">{{ formatCron(row.cronExpr) }}</span>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column label="上次运行" min-width="210">
@@ -322,12 +325,19 @@
             >
               立即采集
             </el-button>
-            <span v-else class="yq-muted">占位</span>
+            <el-tooltip
+              v-else
+              content="库里登记了代码中不存在的适配器（未注册），无法采集；请执行 python scripts/seed_social_adapters.py 清理"
+              placement="top"
+            >
+              <el-tag type="danger" size="small">未注册</el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
       </el-table>
       <div class="yq-muted mt10">
-        标记「占位」的适配器尚未实现真实抓取（小红书/抖音等），不提供启停与触发。
+        列表只保留已实现真实抓取的适配器；出现「未注册」红标说明库里登记了代码中不存在的适配器，
+        执行 <code>python scripts/seed_social_adapters.py</code> 即可清退。
       </div>
     </el-dialog>
 
@@ -445,7 +455,7 @@ async function openCollectManager() {
 async function toggleAdapter(row: Record<string, any>, enabled: boolean) {
   const updated = await collectApi.scheduleAdapter(row.code, enabled)
   row.isEnabled = updated.isEnabled
-  ElMessage.success(enabled ? `已开启「${row.name}」定时自动采集（${row.cronExpr}）` : `已停用「${row.name}」定时自动采集`)
+  ElMessage.success(enabled ? `已开启「${row.name}」定时自动采集（${formatCron(row.cronExpr)}）` : `已停用「${row.name}」定时自动采集`)
 }
 
 async function runAdapterNow(row: Record<string, any>) {
@@ -481,6 +491,19 @@ async function runAdapterNow(row: Record<string, any>) {
   } finally {
     runningCode.value = ''
   }
+}
+
+/** 调度表达式 → 可读文案（相位式排期见 backend/app/services/adapters/schedule.py） */
+function formatCron(expr?: string): string {
+  const text = (expr || '').trim()
+  if (!text) return '手动'
+  const [minute] = text.split(/\s+/)
+  if (!minute) return text
+  if (/^\d+$/.test(minute)) return `每小时 :${minute.padStart(2, '0')}`
+  if (minute.startsWith('*/')) return `每 ${minute.slice(2)} 分钟`
+  const ranged = minute.match(/^(\d+)(?:-\d+)?\/(\d+)$/)
+  if (ranged) return `每小时 :${ranged[1].padStart(2, '0')} 起，每 ${ranged[2]} 分钟`
+  return text
 }
 
 function formatDuration(ms?: number): string {

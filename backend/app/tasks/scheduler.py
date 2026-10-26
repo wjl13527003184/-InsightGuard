@@ -91,10 +91,11 @@ def _rebuild_propagation() -> None:
 
 
 def _run_due_adapters() -> None:
-    """巡检到期的采集适配器并投入**采集专用串行池**执行（v1.9 / v1.21）。
+    """巡检到期的采集适配器并投入**采集专用串行池**执行（v1.9 / v1.21 / v1.24）。
 
-    到期判定见 collect_service._adapter_is_due：启用 + 已注册 + 距上次运行
-    超过 cron 间隔 + 上一次运行已结束。执行本身异步，不阻塞调度器。
+    到期判定见 collect_service._adapter_is_due：启用 + 已注册 + 上一轮已结束 +
+    本槽位还没跑过（相位排期见 app/services/adapters/schedule.py）。执行本身异步，
+    不阻塞调度器。
 
     v1.21：改用 `executor.submit_collect`（默认并发 1）+ 随机错峰，避免多个平台
     在同一巡检周期同时启动、把出口 IP 的瞬时请求量叠加成风控特征。
@@ -176,7 +177,10 @@ def start_scheduler() -> BackgroundScheduler:
                       max_instances=1, coalesce=True)
     scheduler.add_job(_scan_alerts_for_recent, "interval", minutes=max(5, interval * 2),
                       id="scan_alerts", max_instances=1, coalesce=True)
-    scheduler.add_job(_run_due_adapters, "interval", minutes=5,
+    # 巡检间隔与排期相位共用一个常量：相位不是它的整数倍时槽位会被跳过
+    from app.services.collect_service import PATROL_MINUTES
+
+    scheduler.add_job(_run_due_adapters, "interval", minutes=PATROL_MINUTES,
                       id="run_due_adapters", max_instances=1, coalesce=True)
     scheduler.add_job(_rebuild_propagation, "cron", hour=2, minute=30, id="rebuild_propagation")
     scheduler.add_job(_purge_logs, "cron", hour=3, minute=10, id="purge_logs")
