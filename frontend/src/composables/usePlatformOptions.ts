@@ -12,6 +12,8 @@ import { dashboardApi } from '@/api'
 const platforms = ref<Record<string, any>[]>([])
 const nameMap = ref<Record<string, string>>({})
 let pending: Promise<void> | null = null
+/** 是否已拉过「全量字典」：seed 只填了「有数据」的那部分，名称解析仍需要全量。 */
+let loaded = false
 
 function rebuild() {
   const map: Record<string, string> = {}
@@ -31,13 +33,16 @@ export function usePlatformOptions() {
   }
 
   async function load(): Promise<void> {
-    if (platforms.value.length) return
+    // 注意判 `loaded` 而不是 `platforms.length`：`seed()` 注入的是「有数据的平台」子集，
+    // 若据此提前返回，来源列遇到回收站/历史编码时就没有中文名可翻译了。
+    if (loaded) return
     if (!pending) {
       pending = dashboardApi
         .platforms()
         .then((list) => {
           platforms.value = (list ?? []) as unknown as Record<string, any>[]
           rebuild()
+          loaded = true
         })
         .catch(() => {
           platforms.value = []

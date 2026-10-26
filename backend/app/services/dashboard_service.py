@@ -15,11 +15,7 @@ from cachetools import TTLCache
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.constants import (
-    NEGATIVE_LEVEL_MIN_COMPLAINT,
-    NEGATIVE_LEVEL_MIN_CRISIS,
-    SEARCH_REACHABLE_PLATFORMS,
-)
+from app.core.constants import NEGATIVE_LEVEL_MIN_COMPLAINT, NEGATIVE_LEVEL_MIN_CRISIS
 from app.core.logging import get_logger
 from app.core.timeutil import day_range, day_start, now, today
 from app.models.alert import AlertRecord
@@ -425,26 +421,25 @@ def platform_meta(db: Session) -> list[dict[str, Any]]:
 
 
 def filterable_platforms(db: Session) -> list[dict[str, Any]]:
-    """「来源平台」筛选项：只保留可能有数据的平台（v1.24）。
+    """「来源平台」筛选项：只列库里真实有数据的平台（v1.26）。
 
-    集合 = 检索可达平台（`core.constants.SEARCH_REACHABLE_PLATFORMS`）∪ 库中已出现的
-    `platform_code`。字典里的 `campus_wall`（校园墙）、`official`（官方渠道）没有任何
-    采集入口，点开恒为空，因此不展示；但若历史或导入数据确实用了这些编码，仍会补回，
-    避免出现「有数据却筛不到」。
+    数据驱动，不再维护「哪些平台可采集」的白名单：没有数据就没有筛选项。
+    校园墙、官方渠道、小红书、抖音等当前零数据的平台因此不会出现在下拉里；
+    哪天某个来源真的入库了（含百度结果链接归一到小红书/抖音），下拉会自动出现，
+    不会出现「有数据却筛不到」。按数据量降序排列，常用平台排在前面。
     """
-    in_use = {
-        code
-        for (code,) in db.execute(
-            select(YuqingPost.platform_code)
+    counts = {
+        code: int(total)
+        for code, total in db.execute(
+            select(YuqingPost.platform_code, func.count())
             .where(YuqingPost.deleted_at.is_(None))
-            .distinct()
+            .group_by(YuqingPost.platform_code)
         ).all()
         if code
     }
-    return [
-        item for item in platform_meta(db)
-        if item["code"] in SEARCH_REACHABLE_PLATFORMS or item["code"] in in_use
-    ]
+    items = [item for item in platform_meta(db) if item["code"] in counts]
+    items.sort(key=lambda item: counts[item["code"]], reverse=True)
+    return items
 
 
 def analysis_overview(db: Session, *, days: int = 7) -> dict[str, Any]:

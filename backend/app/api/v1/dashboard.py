@@ -99,9 +99,10 @@ def platforms(
     _: Annotated[CurrentUser, Depends(require_permission("dashboard:view"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    # 与「来源平台」筛选项同口径（v1.25）：只返回可能有数据的平台，
-    # 校园墙/官方渠道等无采集入口的字典项不再出现在看板平台下拉里
-    return ok(dashboard_service.filterable_platforms(db))
+    # 返回完整字典：用于「编码 → 中文名」解析（列表来源列、详情页、回收站等，
+    # 这些地方可能出现任意历史编码）。「来源平台」下拉请用
+    # `/posts/filter-options` 的 platforms（只含库中真实有数据的平台）。
+    return ok(dashboard_service.platform_meta(db))
 
 
 @router.get("/meta", summary="看板元信息（刷新间隔 / 实时性口径 / 调度任务）")

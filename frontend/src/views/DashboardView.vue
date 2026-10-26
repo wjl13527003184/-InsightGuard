@@ -139,7 +139,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 
-import { dashboardApi, keywordApi } from '@/api'
+import { dashboardApi, keywordApi, postApi } from '@/api'
 import AiAskPanel from '@/components/AiAskPanel.vue'
 import ChartCard from '@/components/ChartCard.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
@@ -231,13 +231,16 @@ async function loadAll() {
 
 async function loadMeta() {
   try {
-    const [platformList, meta, subjectData] = await Promise.all([
+    const [platformDict, filterOptions, meta, subjectData] = await Promise.all([
       dashboardApi.platforms(),
+      postApi.filterOptions(),
       dashboardApi.meta(),
       keywordApi.listSubjects({ pageSize: 100 }),
     ])
-    platforms.value = platformList as unknown as Record<string, any>[]
-    seedPlatforms(platforms.value)
+    // 名称字典用全量（来源列/详情页要能翻译任意历史编码），
+    // 下拉只列「库中真实有数据」的平台，避免零数据平台占位（v1.26）
+    seedPlatforms(platformDict as unknown as Record<string, any>[])
+    platforms.value = ((filterOptions as Record<string, any>).platforms ?? []) as Record<string, any>[]
     subjects.value = subjectData.items as Record<string, any>[]
     refreshSeconds.value = Number(meta.refreshSeconds ?? 30)
     realtimeMinutes.value = Number(meta.realtimeMinutes ?? 5)
