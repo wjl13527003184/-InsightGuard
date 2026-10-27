@@ -22,6 +22,7 @@ from urllib.parse import quote
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.timeutil import now
+from app.services import cookie_store_service as cookie_store
 from app.services.adapters.base import BaseAdapter, clean_html
 from app.services.adapters.text_extract import html_to_article_text, strip_embedded_noise
 
@@ -165,8 +166,9 @@ class ZhihuAdapter(BaseAdapter):
         """各入口的额外请求头：百度系带登录态 Cookie，PC 端补 Referer。"""
         headers = dict(_BROWSER_HEADERS)
         if source in _BAIDU_SOURCES:
-            if settings.BAIDU_COOKIE:
-                headers["Cookie"] = settings.BAIDU_COOKIE
+            cookie = cookie_store.cookie_header("baidu")
+            if cookie:
+                headers["Cookie"] = cookie
             if source == "pc_baidu":
                 headers["Referer"] = "https://www.baidu.com/"
         return headers

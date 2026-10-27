@@ -124,6 +124,63 @@ export const collectApi = {
   templates: () => request<Dict>({ url: '/collect/templates' }),
 }
 
+// ---------------------------------------------------------------- Cookie 库（v1.32）
+
+export interface CookieItem {
+  id: number
+  platformCode: string
+  name: string
+  /** 掩码值（仅 includeValues 导出时才是真实值） */
+  value: string
+  valueLength: number
+  domain: string
+  path: string
+  expiresAt: string | null
+  expiryStatus: 'ok' | 'soon' | 'expired' | 'session'
+  source: string
+  updatedAt: string | null
+}
+
+export interface CookiePlatformMeta {
+  code: string
+  name: string
+  envKey: string
+  domainHint: string
+  description: string
+  count: number
+  envConfigured: boolean
+  usingEnvFallback: boolean
+}
+
+export const cookieApi = {
+  list: (platform?: string) =>
+    request<{ platforms: CookiePlatformMeta[]; items: CookieItem[] }>({
+      url: '/collect/cookies',
+      params: platform ? { platform } : undefined,
+    }),
+  save: (data: Dict) => request<CookieItem>({ url: '/collect/cookies', method: 'POST', data }),
+  update: (id: number, data: Dict) =>
+    request<CookieItem>({ url: `/collect/cookies/${id}`, method: 'PUT', data }),
+  remove: (id: number) => request<{ deleted: number }>({ url: `/collect/cookies/${id}`, method: 'DELETE' }),
+  clear: (platform?: string) =>
+    request<{ removed: number }>({
+      url: '/collect/cookies',
+      method: 'DELETE',
+      params: platform ? { platform } : undefined,
+    }),
+  import: (data: Dict) =>
+    request<{ platformCode: string; created: number; updated: number; removed: number }>({
+      url: '/collect/cookies/import',
+      method: 'POST',
+      data,
+    }),
+  export: (platform?: string, includeValues = false) =>
+    request<{ content: string; includeValues: boolean }>({
+      url: '/collect/cookies/export',
+      params: { ...(platform ? { platform } : {}), includeValues },
+    }),
+}
+
 // ---------------------------------------------------------------- 舆情
 
 export const postApi = {

@@ -44,6 +44,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.timeutil import now
 from app.db.session import session_scope
+from app.services import cookie_store_service as cookie_store
 
 logger = get_logger(__name__)
 
@@ -171,7 +172,8 @@ def _new_session() -> requests.Session:
 
 
 def _cookie_of(spec: CredentialSpec) -> str:
-    return str(getattr(settings, spec.setting, "") or "").strip()
+    """探测用的 Cookie：与采集同源（Cookie 库优先，库里没有回落 .env）。"""
+    return cookie_store.cookie_header(spec.code)
 
 
 def probe_platform(

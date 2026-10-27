@@ -24,6 +24,7 @@ from typing import Any
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.security import mask_text
+from app.services import cookie_store_service as cookie_store
 from app.services.adapters.base import BaseAdapter, clean_html
 
 logger = get_logger(__name__)
@@ -212,7 +213,8 @@ class WeiboAdapter(BaseAdapter):
             "Referer": "https://weibo.com/",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         })
-        cookie = settings.WEIBO_COOKIE.strip()
+        # v1.32：Cookie 以可视化 Cookie 库为准，库里没有才回落 .env
+        cookie = cookie_store.cookie_header("weibo")
         if cookie:
             self.session.headers["Cookie"] = cookie
 
@@ -222,10 +224,10 @@ class WeiboAdapter(BaseAdapter):
         if not self.start_run(params):
             return []
         self.cookie_expired = False
-        if not settings.WEIBO_COOKIE.strip():
+        if not cookie_store.cookie_header("weibo"):
             self.warn(
-                "未配置 WEIBO_COOKIE，跳过微博采集"
-                "（在 backend/.env 配置浏览器登录后的完整 Cookie 后重试）"
+                "未配置微博 Cookie，跳过采集"
+                "（在「采集管理 → Cookie 管理」或 backend/.env 配置登录后的完整 Cookie 后重试）"
             )
             return []
 

@@ -9,6 +9,7 @@ from app.models.alert import (
     DispatchTimeline,
     DutyRoster,
 )
+from app.models.cookie import CollectCookie
 from app.models.credential import CollectCredentialHealth
 from app.models.keyword import (
     MonitorKeywordRule,
@@ -70,6 +71,8 @@ __all__ = [
     "CollectTask", "ReportTask", "AnalysisTask", "YuqingStatDaily", "CollectAdapter",
     # credential
     "CollectCredentialHealth",
+    # cookie
+    "CollectCookie",
     # wechat
     "WechatAccount",
 ]

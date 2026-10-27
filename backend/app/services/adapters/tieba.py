@@ -14,6 +14,7 @@ from urllib.parse import quote, unquote
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import cookie_store_service as cookie_store
 from app.services.adapters.base import BaseAdapter, clean_html
 from app.services.adapters.text_extract import html_to_article_text
 
@@ -95,8 +96,9 @@ class TiebaAdapter(BaseAdapter):
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Referer": "https://tieba.baidu.com/",
         })
-        if settings.BAIDU_COOKIE:
-            self.session.headers["Cookie"] = settings.BAIDU_COOKIE
+        baidu_cookie = cookie_store.cookie_header("baidu")
+        if baidu_cookie:
+            self.session.headers["Cookie"] = baidu_cookie
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
         if not self.start_run(params):

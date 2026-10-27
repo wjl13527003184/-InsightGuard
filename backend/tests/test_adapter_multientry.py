@@ -12,6 +12,7 @@ import pytest
 import requests
 
 from app.core.config import settings
+from app.services import cookie_store_service
 from app.services.adapters.bilibili import BilibiliAdapter
 from app.services.adapters.rate_limit import Quota, TokenBucket
 from app.services.adapters.tieba import TiebaAdapter, _parse_date
@@ -326,14 +327,20 @@ def test_tieba_stops_after_consecutive_unreachable_queries(monkeypatch: pytest.M
 
 
 def test_tieba_reuses_baidu_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "BAIDU_COOKIE", "BDUSS=test-tieba", raising=False)
+    monkeypatch.setattr(
+        cookie_store_service, "cookie_header", lambda platform: "BDUSS=test-tieba"
+    )
     adapter = TiebaAdapter()
     assert "BDUSS=test-tieba" in adapter.session.headers.get("Cookie", "")
 
 
 def test_zhihu_reuses_baidu_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
     """不带 Cookie 访问 m.baidu.com 只回 1.4KB 空壳页（0 条链接），必须复用 BDUSS。"""
-    monkeypatch.setattr(settings, "BAIDU_COOKIE", "BDUSS=test-zhihu", raising=False)
+    monkeypatch.setattr(
+        cookie_store_service,
+        "cookie_header",
+        lambda platform: "BDUSS=test-zhihu" if platform == "baidu" else "",
+    )
     adapter = ZhihuAdapter()
     assert "BDUSS=test-zhihu" in adapter._source_headers("m_baidu").get("Cookie", "")
     # 搜狗不归属百度账号，不该带百度凭据

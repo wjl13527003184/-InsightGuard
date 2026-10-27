@@ -14,7 +14,13 @@ from app.core.deps import CurrentUser, require_permission
 from app.core.response import ok
 from app.core.response import page as page_payload
 from app.db.session import get_db
-from app.services import audit, collect_service, config_service, cookie_health_service
+from app.services import (
+    audit,
+    collect_service,
+    config_service,
+    cookie_health_service,
+    cookie_store_service,
+)
 
 router = APIRouter(tags=["数据采集"])
 
@@ -152,6 +158,145 @@ def probe_credentials(
         request=request,
     )
     return ok(results)
+
+
+class CookieIn(BaseModel):
+    """新增/编辑一条 Cookie；值留空或仍是掩码时保持原值。"""
+
+    platformCode: str = Field(description="baidu / weibo / bilibili")
+    name: str = Field(min_length=1, max_length=128, description="Cookie 键名，如 BDUSS")
+    value: str | None = Field(default=None, max_length=8000, description="Cookie 值（加密存储，不回显）")
+    domain: str | None = Field(default=None, max_length=128, description="生效域名，如 .baidu.com")
+    path: str | None = Field(default=None, max_length=64, description="生效路径，默认 /")
+    expiresAt: str | None = Field(default=None, description="过期时间，如 2026-12-31 23:59:59 或时间戳")
+
+
+class CookieImportIn(BaseModel):
+    """批量导入：支持 Cookie 串、Chrome 导出 JSON、带 Domain/Path/Expires 的标准格式。"""
+
+    platformCode: str = Field(description="baidu / weibo / bilibili")
+    text: str = Field(min_length=1, description="粘贴内容")
+    mode: str = Field(default="merge", description="merge=覆盖同名（默认）；replace=先清空该平台")
+
+
+@router.get("/collect/cookies", summary="Cookie 列表（值掩码）与平台配置状态")
+def list_cookies(
+    _: Annotated[CurrentUser, Depends(require_permission("collect:task", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+    platform: str | None = Query(default=None, description="按平台过滤：baidu / weibo / bilibili"),
+) -> dict:
+    return ok(cookie_store_service.list_cookies(db, platform))
+
+
+@router.post("/collect/cookies", summary="新增或保存一条 Cookie")
+def create_cookie(
+    payload: CookieIn,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("collect:import", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = cookie_store_service.save_cookie(
+        db,
+        platform_code=payload.platformCode,
+        name=payload.name,
+        value=payload.value,
+        domain=payload.domain or "",
+        path=payload.path or "/",
+        expires_at=payload.expiresAt,
+    )
+    # 审计只记「哪个平台的哪个键」，绝不记录值（NFR-008）
+    audit.record(
+        db, module="collect", action="cookie:save", user=user, target_type="collect_cookie",
+        target_id=row["id"], after={"platform": row["platformCode"], "name": row["name"]},
+        request=request,
+    )
+    return ok(row)
+
+
+@router.put("/collect/cookies/{cookie_id}", summary="编辑一条 Cookie")
+def update_cookie(
+    cookie_id: int,
+    payload: CookieIn,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("collect:import", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    row = cookie_store_service.save_cookie(
+        db,
+        cookie_id=cookie_id,
+        platform_code=payload.platformCode,
+        name=payload.name,
+        value=payload.value,
+        domain=payload.domain or "",
+        path=payload.path or "/",
+        expires_at=payload.expiresAt,
+    )
+    audit.record(
+        db, module="collect", action="cookie:update", user=user, target_type="collect_cookie",
+        target_id=row["id"], after={"platform": row["platformCode"], "name": row["name"]},
+        request=request,
+    )
+    return ok(row)
+
+
+@router.delete("/collect/cookies/{cookie_id}", summary="删除一条 Cookie")
+def delete_cookie(
+    cookie_id: int,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("collect:import", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    cookie_store_service.delete_cookie(db, cookie_id)
+    audit.record(
+        db, module="collect", action="cookie:delete", user=user, target_type="collect_cookie",
+        target_id=cookie_id, request=request,
+    )
+    return ok({"deleted": cookie_id})
+
+
+@router.delete("/collect/cookies", summary="清除某平台（或全部）Cookie")
+def clear_cookies(
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("collect:import", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+    platform: str | None = Query(default=None, description="为空表示清除全部平台"),
+) -> dict:
+    removed = cookie_store_service.clear_cookies(db, platform)
+    audit.record(
+        db, module="collect", action="cookie:clear", user=user,
+        after={"platform": platform or "all", "removed": removed}, request=request,
+    )
+    return ok({"removed": removed})
+
+
+@router.post("/collect/cookies/import", summary="批量导入 Cookie（粘贴即解析）")
+def import_cookies(
+    payload: CookieImportIn,
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("collect:import", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    result = cookie_store_service.import_cookies(
+        db, platform_code=payload.platformCode, text=payload.text, mode=payload.mode
+    )
+    audit.record(
+        db, module="collect", action="cookie:import", user=user,
+        after={"platform": payload.platformCode, "mode": payload.mode, **result}, request=request,
+    )
+    return ok(result)
+
+
+@router.get("/collect/cookies/export", summary="导出 Cookie（默认掩码）")
+def export_cookies(
+    _: Annotated[CurrentUser, Depends(require_permission("collect:task", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+    platform: str | None = Query(default=None),
+    includeValues: bool = Query(default=False, description="是否导出真实值（默认掩码，导出即凭据外泄风险）"),
+) -> dict:
+    content = cookie_store_service.export_text(
+        db, platform=platform, include_values=includeValues
+    )
+    return ok({"content": content, "includeValues": includeValues})
 
 
 @router.post("/collect/adapters/{code}/run", summary="触发一次采集适配器抓取并入库")

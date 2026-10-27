@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import cookie_store_service as cookie_store
 from app.services.adapters.base import BaseAdapter, clean_html
 from app.services.adapters.rate_limit import BLOCK_MARKERS
 from app.services.adapters.text_extract import html_to_article_text
@@ -125,8 +126,10 @@ class BaiduNewsAdapter(BaseAdapter):
             "Referer": "https://www.baidu.com/",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         })
-        if settings.BAIDU_COOKIE:
-            self.session.headers["Cookie"] = settings.BAIDU_COOKIE
+        # v1.32：Cookie 以可视化 Cookie 库为准，库里没有才回落 .env
+        baidu_cookie = cookie_store.cookie_header("baidu")
+        if baidu_cookie:
+            self.session.headers["Cookie"] = baidu_cookie
 
     def _get_html(
         self, url: str, page: int, attempts: int = 3, *, detect_block: bool = True

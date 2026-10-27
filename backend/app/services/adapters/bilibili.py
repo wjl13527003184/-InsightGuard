@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services import cookie_store_service as cookie_store
 from app.services.adapters.base import BaseAdapter, clean_html
 
 logger = get_logger(__name__)
@@ -53,14 +54,16 @@ class BilibiliAdapter(BaseAdapter):
             "Referer": "https://search.bilibili.com/",
             "Origin": "https://search.bilibili.com",
         })
-        if settings.BILIBILI_COOKIE:
-            self.session.headers["Cookie"] = settings.BILIBILI_COOKIE
+        # v1.32：Cookie 以可视化 Cookie 库为准，库里没有才回落 .env
+        bili_cookie = cookie_store.cookie_header("bilibili")
+        if bili_cookie:
+            self.session.headers["Cookie"] = bili_cookie
 
     # ---------------------------------------------------------------- WBI 签名
 
     def _ensure_buvid(self) -> None:
         """无 Cookie 时先申请游客 buvid3（finger/spi），否则搜索接口返回风控空响应（v_voucher）。"""
-        if settings.BILIBILI_COOKIE or self.session.cookies.get("buvid3"):
+        if cookie_store.cookie_header("bilibili") or self.session.cookies.get("buvid3"):
             return
         try:
             payload = self.fetch_json(

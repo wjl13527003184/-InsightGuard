@@ -11,6 +11,19 @@ import pytest
 
 from app.core.config import settings
 from app.services import cookie_health_service as health
+from app.services import cookie_store_service
+
+_ENV_ATTR = {"baidu": "BAIDU_COOKIE", "weibo": "WEIBO_COOKIE", "bilibili": "BILIBILI_COOKIE"}
+
+
+@pytest.fixture(autouse=True)
+def _cookie_source_from_settings(monkeypatch: pytest.MonkeyPatch):
+    """凭据健康单测只验证探针判定：Cookie 一律取 settings，不查库（库状态不可控）。"""
+    monkeypatch.setattr(
+        cookie_store_service,
+        "cookie_header",
+        lambda platform: str(getattr(settings, _ENV_ATTR[platform], "") or "").strip(),
+    )
 
 
 class FakeResponse:

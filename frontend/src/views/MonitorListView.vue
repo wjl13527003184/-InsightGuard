@@ -278,6 +278,12 @@
         每 10 分钟一个平台，互不重叠）；「立即采集」手动执行一次（含 LLM 语义复核，约 1~3 分钟）。
         来源会按结果链接归一为真实平台。
       </div>
+      <div class="cookie-entry">
+        <el-button size="small" type="primary" plain @click="cookieManagerVisible = true">
+          Cookie 管理
+        </el-button>
+        <span class="yq-muted">可视化维护各平台的登录 Cookie（新增 / 编辑 / 批量导入导出）</span>
+      </div>
       <el-table
         :data="adapters"
         v-loading="adaptersLoading"
@@ -368,11 +374,14 @@
           </el-table-column>
         </el-table>
         <div class="yq-muted mt6">
-          第三方站点的登录态 Cookie 没有服务端续期接口，只能人工登录浏览器后更新 backend/.env；
+          第三方站点的登录态 Cookie 没有服务端续期接口，只能人工登录浏览器后更新；
           系统每 6 小时自动探测一次（也可手动「重新检测」），失效会在此标红。
         </div>
       </div>
     </el-dialog>
+
+    <!-- v1.32 可视化 Cookie 管理 -->
+    <CookieManagerDialog v-model="cookieManagerVisible" />
 
     <!-- 批量派单 -->
     <el-dialog v-model="batchDispatchVisible" title="批量派单" width="460px">
@@ -406,6 +415,7 @@ import { ElMessage, ElMessageBox, type UploadFile } from 'element-plus'
 import { Connection, Download, MagicStick, RefreshLeft, Search, Upload, UploadFilled } from '@element-plus/icons-vue'
 
 import { collectApi, dispatchApi, postApi } from '@/api'
+import CookieManagerDialog from '@/components/CookieManagerDialog.vue'
 import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
 import RiskTags from '@/components/RiskTags.vue'
@@ -478,6 +488,9 @@ const adapters = ref<Record<string, any>[]>([])
 // v1.31：采集凭据（第三方 Cookie）健康状态
 const credentials = ref<Record<string, any>[]>([])
 const probing = ref(false)
+
+// v1.32：可视化 Cookie 管理
+const cookieManagerVisible = ref(false)
 
 async function openCollectManager() {
   collectManagerVisible.value = true
@@ -832,6 +845,14 @@ onMounted(async () => {
 
 .collect-table :deep(.el-table__body-wrapper) {
   overflow-x: auto;
+}
+
+/* v1.32 Cookie 管理入口：与适配器列表分离，避免误以为「在采集表格里编辑」 */
+.cookie-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 /* v1.31 采集凭据健康区块：与适配器列表视觉分层，提示「这是另一类需要人工维护的配置」 */
