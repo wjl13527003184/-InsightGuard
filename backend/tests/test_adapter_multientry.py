@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+import requests
 
 from app.core.config import settings
 from app.services.adapters.bilibili import BilibiliAdapter
@@ -96,8 +97,9 @@ def test_bilibili_attach_comments_merges_text(monkeypatch: pytest.MonkeyPatch) -
     posts = [_bili_post()]
 
     assert adapter._attach_comments(posts, _IMG_KEY, _SUB_KEY) == 1
-    assert "【评论】" in posts[0].content
-    assert "后勤太差了" in posts[0].content
+    # v1.27：评论独立成 comments_text，不再拼进正文（审核需分字段定位）
+    assert "后勤太差了" in (posts[0].comments_text or "")
+    assert "后勤太差了" not in posts[0].content
     assert adapter.metrics.comments == 1
 
 
@@ -135,8 +137,8 @@ def test_bilibili_attach_comments_respects_budget(monkeypatch: pytest.MonkeyPatc
     ]
 
     assert adapter._attach_comments(posts, _IMG_KEY, _SUB_KEY) == 1
-    assert "【评论】" in posts[0].content
-    assert "【评论】" not in posts[1].content
+    assert "第一条吐槽评论内容" in (posts[0].comments_text or "")
+    assert not posts[1].comments_text
 
 
 # ---------------------------------------------------------------- 贴吧吧内列表
@@ -273,3 +275,83 @@ def test_zhihu_extract_date_formats() -> None:
     assert _extract_date("2023-11-02").month == 11
     relative = _extract_date("3天前")
     assert relative is not None
+
+
+# ---------------------------------------------------------------- 风控与噪声（v1.29）
+
+#: 百度移动端真实结构：卡片前是内联样式，摘要落在转义 JSON 残留里
+_ZHIHU_NOISY_HTML = """
+<html><head><style>.ai-item_2XTyB{background-image:url(/night.png)}</style></head>
+<body>
+<div class="c-result">
+  <a href="https://www.zhihu.com/question/49170637/answer/3627305023">广东白云学院很差吗? - 知乎</a>
+  <span>回答时间: 2024年09月16日</span>
+</div>
+<div class="content-left">白云会计学院的学生，我希望大家可以回答的实事求是一些，学校是真的在进步"}]}],"isSingleLine":false}</div>
+</html>
+"""
+
+
+def _tieba_ready(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.services.adapters.base.time.sleep", lambda _s: None)
+    monkeypatch.setattr(settings, "COLLECT_TIEBA_BAR_ENABLED", False, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_QUERY_PLANNER_ENABLED", False, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_PROBE_WORDS", "投诉,乱收费", raising=False)
+
+
+def test_tieba_403_is_blocked_and_melts_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """贴吧 403 恒是「百度安全验证」页：应熔断进冷却，而不是按普通 4xx 每轮重撞。"""
+    _tieba_ready(monkeypatch)
+    monkeypatch.setattr(settings, "COLLECT_MAX_QUERIES", 2, raising=False)
+    adapter = TiebaAdapter()
+    session = _wire(adapter, [FakeResponse(status_code=403, text="百度安全验证")])
+
+    assert adapter.fetch({"keyword": "广东白云学院"}) == []
+    assert adapter.metrics.blocked == 1
+    assert adapter.cooldown.active() is True
+    assert len(session.calls) == 1
+
+
+def test_tieba_stops_after_consecutive_unreachable_queries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """整站超时（当前网络实测）时不该跑满 4 词 × 2 次尝试，连续 2 词无响应即短路。"""
+    _tieba_ready(monkeypatch)
+    monkeypatch.setattr(settings, "COLLECT_MAX_QUERIES", 4, raising=False)
+    adapter = TiebaAdapter()
+    session = _wire(adapter, [requests.ReadTimeout("read timed out")] * 8)
+
+    assert adapter.fetch({"keyword": "广东白云学院"}) == []
+    assert adapter.metrics.pages == 0
+    assert len(session.calls) == 4
+
+
+def test_tieba_reuses_baidu_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "BAIDU_COOKIE", "BDUSS=test-tieba", raising=False)
+    adapter = TiebaAdapter()
+    assert "BDUSS=test-tieba" in adapter.session.headers.get("Cookie", "")
+
+
+def test_zhihu_reuses_baidu_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
+    """不带 Cookie 访问 m.baidu.com 只回 1.4KB 空壳页（0 条链接），必须复用 BDUSS。"""
+    monkeypatch.setattr(settings, "BAIDU_COOKIE", "BDUSS=test-zhihu", raising=False)
+    adapter = ZhihuAdapter()
+    assert "BDUSS=test-zhihu" in adapter.session.headers.get("Cookie", "")
+
+
+def test_zhihu_result_text_filters_css_and_recovers_abstract(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.services.adapters.base.time.sleep", lambda _s: None)
+    monkeypatch.setattr(settings, "COLLECT_ZHIHU_ENABLED", True, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_ZHIHU_QUERIES", 1, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_MAX_QUERIES", 1, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_QUERY_PLANNER_ENABLED", False, raising=False)
+    adapter = ZhihuAdapter()
+    _wire(adapter, [FakeResponse(text=_ZHIHU_NOISY_HTML)])
+
+    posts = adapter.fetch({"keyword": "广东白云学院", "maxQueries": 1})
+    assert len(posts) == 1
+    post = posts[0]
+    assert post.title.startswith("广东白云学院很差吗")
+    assert "background-image" not in post.title
+    assert post.publish_time is not None and post.publish_time.year == 2024
+    # 摘要从转义 JSON 残留里捞回，且把 JSON 结构字符挡在正文外
+    assert "白云会计学院" in post.content
+    assert "isSingleLine" not in post.content

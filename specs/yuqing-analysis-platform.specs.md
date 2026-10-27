@@ -1,8 +1,8 @@
 # yuqing-analysis-platform 规约（Spec）
 
-- **版本**：v1.28
+- **版本**：v1.29
 - **状态**：已生效
-- **最后更新**：2026-10-26
+- **最后更新**：2026-10-27
 - **来源**：原始需求「参考舆情监控系统-完整说明书，开发一个功能完善的舆情分析后台系统，数据库 127.0.0.1/root/123456/yuqingfenxi，包含采集接入、实时监控预警、情感分析、热点聚类、传播路径与影响力、趋势可视化、关键词与语义搜索、多维统计报表、用户权限与角色管理、操作日志与审计、系统配置与阈值、数据导出与报告生成；界面含数据看板、监控列表、分析详情、预警中心、报表中心、系统管理；响应式多终端；表结构预留扩展字段。」
 - **过程产物**：结构化提示词见 `specs/_structured-prompt-draft.md`；三轮评审建议 R-01～R-27 已全部采纳。
 
@@ -49,6 +49,7 @@
 
 | 编号 | 需求描述 | 优先级 | 来源 |
 | --- | --- | --- | --- |
+| v1.29 | 2026-10-27 | **采集链路实测校准：贴吧风控熔断 + 知乎发现可用性修复（FR-006 强化，统计口径不变）**。实测结论：① 贴吧对本机出口 IP 全站返回 **403「百度安全验证」**（http/https、带不带 BDUSS 一致，curl 与裸 TLS 复核），requests 侧表现为 ReadTimeout，4 个查询词全部请求失败（`pages=0 / fetched=0 / retries=4`）；② 知乎在 `COLLECT_ZHIHU_ENABLED=false` 下直接跳过（`queries=0`），且即使开启，**不带 `BAIDU_COOKIE` 访问 m.baidu.com 只回 1.4KB 空壳页**（0 条链接），带 Cookie 才返回 1.8MB / 12 条 question 链接。修复：① `rate_limit.classify_response` 新增 `block_status` 参数并由 `BaseAdapter.fetch_html` 透传，贴吧声明 `{403}` → 归 `BLOCKED` **熔断进冷却**（此前按 `FATAL` 只跳过日志，下一轮继续撞同一堵墙）；② 贴吧适配器复用 `.env` 的 `BAIDU_COOKIE`，并新增「**连续 2 个查询词完全无响应即提前结束本轮**」短路（原先 4 词 × 2 次尝试 × 10s ≈ 80s 白等，且不再额外请求吧内列表）；③ 知乎适配器复用 `BAIDU_COOKIE`；④ 知乎发现改为「**链接锚点切卡片 + 先净化后提取**」：新增 `text_extract.strip_embedded_noise`（清理成对与**残缺** script/style 块，切片后 `</script>` 常不在片段内，旧正则失效导致内联 JS/CSS 漏成正文）、`_DATE_PREFIX` / `_DATE_FRAGMENT`（摘掉粘在片段首部的日期），从百度内联 CSS 与转义 JSON 里捞回标题与摘要——修复前标题是 `-height:var(--cos-leading-subtitle-sm)`、发布时间全空（入库前被 v1.16 口径丢光，最终入库 0 条），修复后实测 4/4 条标题干净、时间可解析、摘要可读；⑤ 知乎无发布时间条目新增聚合告警，排障时能区分「没抓到」与「抓到了但没有时间」；⑥ 同步修正 `test_adapter_multientry` 中 2 条 v1.27 遗留的过时断言（评论已独立为 `comments_text`，不再拼进正文） | 用户反馈（贴吧与知乎搜不到数据） |
 | FR-001 | 用户可以使用账号密码登录，系统签发 JWT，并在每次请求校验账号 `status` 与 token 有效性；**v1.20 增量**：登录前须通过服务端生成的图形验证码（有效期、一次性、错误次数上限、按 IP 与账号双维度限流），验证码缺失/错误/过期时阻止登录并给出明确提示 | Must | 原始需求 M1；v1.20 增量 |
 | FR-002 | 系统按角色控制菜单与接口访问（接口级 RBAC 鉴权），并支持一人多角色 | Must | 原始需求 M1 / 评审建议 R-13 |
 | FR-003 | 用户可以上传 Excel/CSV 导入舆情数据，系统自动探测编码（UTF-8/GBK），校验必填列并返回逐行错误明细（行号 + 列名 + 原因） | Must | 原始需求 M2 / R-21 |
@@ -357,6 +358,7 @@
 24. [x] **T-24 多入口采集扩展**（依赖：T-22 / T-23，v1.23）：B站评论区（官方 wbi 评论接口，并入正文）、贴吧吧内列表（`f?kw=` 主题列表 + 最后回复时间近似）、微博话题（`#主体词#` 查询置顶）、知乎适配器（搜索引擎发现 + 摘要降级，默认停用）、`fetch_html(block_reason=...)` 定制风控提示、`seed_social_adapters.py` 登记与字典补齐、`tests/test_adapter_multientry.py` 单测；黑猫投诉因需逆向私有接口不接入。
 25. [x] **T-25 占位适配器清退与串行排期**（依赖：T-22 / T-24，v1.24）：`init_db.py` 移除占位预置、`seed_social_adapters.py` 改为「登记 + 按 `register_all()` 软删未注册行 + 同步排期」、新增 `app/services/adapters/schedule.py` 作为 cron 唯一口径、`collect_service` 相位式到期判定与 `PATROL_MINUTES` 常量化、前端「占位」改为「未注册」红标 + 可读调度周期、`tests/test_adapter_schedule.py` 单测 15 项；演示库已执行，采集管理 10 行 → 6 行（清退 `xhs_adapter` / `campus_import`）。
 26. [x] **T-26 内容审核机制**（依赖：T-25，v1.27）：`text_norm` 归一化与变体识别、`monitor_negative_word_alias` 别名表（28 条）、三通道分字段审核与 `FieldHit` 定位、`moderation_service` 五档结论（pass/review/block + 安全类 + LLM 降级）、`moderation_log` 审核流水、`/moderation/*` 四个接口与 `moderation:log`、`moderation:review` 权限、`migrate_moderation.py` 幂等迁移、前端「内容审核」页（待复核/流水/统计）、`test_text_norm.py` + `test_moderation.py`；有效数据口径扩展为「∧ 非冻结」。
+27. [x] **T-27 采集链路实测校准**（依赖：T-22 / T-24，v1.29）：`classify_response(block_status=...)` 站点级拒绝码熔断 + `fetch_html` 透传、贴吧复用 `BAIDU_COOKIE` 与「连续无响应」短路、知乎复用 `BAIDU_COOKIE`、`text_extract.strip_embedded_noise` 残缺块清理、知乎「链接锚点卡片 + 摘要补捞 + 日期前缀清理」解析、无发布时间聚合告警；`test_collect_safety` / `test_adapter_multientry` / `test_detail_enrich` 新增 6 项用例。
 
 ## 11. 变更日志
 

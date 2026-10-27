@@ -93,6 +93,23 @@ def test_html_to_article_text_strips_scripts_and_tags() -> None:
     assert "首页" not in text
 
 
+def test_html_to_article_text_strips_partial_script_block() -> None:
+    """切片后的残缺 script/style（只有开标签）也要清掉（v1.29）。
+
+    从整页中间截一段 HTML 做正文提取时，`</script>` 往往不在片段里，
+    成对匹配失效，内联 JS 会整段漏进正文。
+    """
+    html = (
+        '<div class="c-result">食堂涨价且分量变少，学生多次投诉无果。</div>'
+        "<style>.cos-android .ai-item{background-image:url(/x.png)}"
+        "<script>var y=1;</script>"
+    )
+    text = html_to_article_text(html)
+    assert "食堂涨价" in text
+    assert "background-image" not in text
+    assert "var y" not in text
+
+
 def test_html_to_article_text_unescapes_entities_and_limits() -> None:
     html = "<p>A&amp;B 是我们宿舍的真实情况，已经反映三次没有任何回应。</p>"
     text = html_to_article_text(html, limit=10)

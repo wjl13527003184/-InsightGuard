@@ -24,6 +24,14 @@ SEARCH_URL = "https://tieba.baidu.com/f/search/res?ie=utf-8&qw={kw}&pn={pn}"
 BAR_URL = "https://tieba.baidu.com/f?kw={kw}&ie=utf-8&pn=0"
 _TIEBA_TIME_FMT = "%Y-%m-%d %H:%M"
 
+#: 贴吧对未登录/风控 IP 全站返回 403「百度安全验证」（v1.29 实测：搜索页与吧内
+#: 列表一致，带不带 BDUSS 都一样）。403 在此站等同风控，命中即熔断，不按普通 4xx
+#: 每轮继续重撞。
+_BLOCK_STATUS = frozenset({403})
+#: 连续多少个查询词「完全拿不到页面」就判定站点不可达并提前结束本轮。
+#: 未熔断超时也需要短路：每词 2 次 × 10s，4 个词就是 80s 白等。
+_DEAD_AFTER_QUERIES = 2
+
 # 结果块：thread 主题链接 + 标题
 _RE_BLOCK = re.compile(
     r'<a[^>]+href="(/p/\d+[^"]*)"[^>]*class="bluelink"[^>]*>(.*?)</a>(.*?)(?=<a[^>]+href="/p/|\Z)',
@@ -79,6 +87,17 @@ class TiebaAdapter(BaseAdapter):
     code = "tieba"
     name = "贴吧"
 
+    def __init__(self) -> None:
+        super().__init__()
+        # 复用 .env 的 BAIDU_COOKIE（与百度资讯同源账号）：未登录态下贴吧更容易被
+        # 判为爬虫直接 403；带上 BDUSS 后成功率与页面完整度都更稳。
+        self.session.headers.update({
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Referer": "https://tieba.baidu.com/",
+        })
+        if settings.BAIDU_COOKIE:
+            self.session.headers["Cookie"] = settings.BAIDU_COOKIE
+
     def fetch(self, params: dict[str, Any] | None = None) -> list:
         if not self.start_run(params):
             return []
@@ -87,14 +106,17 @@ class TiebaAdapter(BaseAdapter):
         seen: set[str] = set()
         queries = self.limited_queries(params)
         self.metrics.queries = len(queries)
+        dead_queries = 0
 
         for keyword in queries:
             for page in range(pages):
                 if not self.can_continue():
                     break
                 url = SEARCH_URL.format(kw=quote(keyword), pn=page * 20)
-                html = self.fetch_html(url, timeout=10, attempts=2)
+                html = self.fetch_html(url, timeout=10, attempts=2, block_status=_BLOCK_STATUS)
                 if html is None:
+                    # 一整页都拿不到（超时/风控）：这个词没有任何产出，记一次「无响应」
+                    dead_queries += 1
                     break
                 self.metrics.pages += 1
 
@@ -128,9 +150,19 @@ class TiebaAdapter(BaseAdapter):
                 )
             if not self.can_continue():
                 break
+            if dead_queries >= _DEAD_AFTER_QUERIES:
+                self.warn(
+                    "贴吧连续多个查询词完全无响应，判定站点不可达/被风控，提前结束本轮",
+                    deadQueries=dead_queries,
+                    blocked=self.blocked_reason or "",
+                )
+                break
 
         # v1.23 吧内列表入口（platform_code 仍是 tieba）
-        bar_added = self._fetch_bar_list(params, posts, seen)
+        # 搜索入口已判定不可达/被熔断时不再浪费一次请求去撞同一站点
+        bar_added = 0
+        if self.can_continue() and dead_queries < _DEAD_AFTER_QUERIES:
+            bar_added = self._fetch_bar_list(params, posts, seen)
         if bar_added:
             self.metrics.fetched = len(posts)
 
@@ -164,7 +196,12 @@ class TiebaAdapter(BaseAdapter):
         if budget <= 0:
             return 0
         bar = self.keyword(params)
-        html = self.fetch_html(BAR_URL.format(kw=quote(bar)), timeout=12, attempts=1)
+        html = self.fetch_html(
+            BAR_URL.format(kw=quote(bar)),
+            timeout=12,
+            attempts=1,
+            block_status=_BLOCK_STATUS,
+        )
         if html is None:
             return 0
         self.metrics.pages += 1

@@ -180,6 +180,7 @@ class BaseAdapter(ABC):
         encoding: str | None = "utf-8",
         validator: Callable[[str, requests.Response], str | None] | None = None,
         block_reason: str | None = None,
+        block_status: frozenset[int] | None = None,
     ) -> str | None:
         """通用 HTML 抓取：频控 + 配额 + 风控识别 + 有限重试。
 
@@ -187,6 +188,9 @@ class BaseAdapter(ABC):
           - ``"blocked"``：按风控处理（熔断）；
           - ``"retry"``：本次结果无效，退避后重试；
           - ``None``：正常返回。
+
+        `block_status` 声明「该站点的这些状态码等同风控」（如贴吧 403），
+        命中即熔断并进入冷却，不再按普通 4xx 每轮重撞。
         """
         last_error = ""
         for attempt in range(1, max(1, attempts) + 1):
@@ -216,6 +220,7 @@ class BaseAdapter(ABC):
                 body=html,
                 markers=markers,
                 login_tokens=LOGIN_TOKENS,
+                block_status=block_status,
             )
             if verdict == OK:
                 if validator is not None:

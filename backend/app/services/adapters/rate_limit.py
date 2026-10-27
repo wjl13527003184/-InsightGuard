@@ -70,11 +70,15 @@ def classify_response(
     body: str = "",
     markers: tuple[str, ...] = BLOCK_MARKERS,
     login_tokens: tuple[str, ...] = ("passport", "/login", "signin"),
+    block_status: frozenset[int] | None = None,
 ) -> str:
     """把一次响应归为 ok / blocked / retry / fatal。
 
-    优先级：登录跳转与验证页 > 可重试状态码 > 其他非 200。
+    优先级：登录跳转与验证页 > 站点级拒绝状态码 > 可重试状态码 > 其他非 200。
     重定向到登录页即使状态是 302 也算 blocked——那说明凭证已失效，重试无意义。
+
+    `block_status` 供适配器声明「该站点的这个状态码等同风控」（如贴吧 403 恒返回
+    「百度安全验证」页）：命中即熔断进冷却，而不是按普通 4xx 每轮重撞。
     """
     redirect = (location or "").lower()
     if "antispider" in redirect or "seccode" in redirect:
@@ -83,6 +87,8 @@ def classify_response(
         return BLOCKED
     if status in {301, 302, 303, 307, 308}:
         return BLOCKED if "mp.weixin.qq.com" not in redirect else OK
+    if block_status and status in block_status:
+        return BLOCKED
     if status in RETRYABLE_STATUS:
         return RETRY
     if status != 200:

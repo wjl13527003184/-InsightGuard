@@ -166,6 +166,14 @@ def test_classify_retry_and_fatal() -> None:
     assert retry_delay(1) <= retry_delay(2) <= retry_delay(3)
 
 
+def test_classify_block_status_is_blocked_not_fatal() -> None:
+    """站点级拒绝码（贴吧 403）默认是 fatal，适配器声明后应升级为 blocked（v1.29）。"""
+    assert classify_response(403) == FATAL
+    assert classify_response(403, block_status=frozenset({403})) == BLOCKED
+    # 声明只对声明的状态码生效，不能波及其它 4xx
+    assert classify_response(404, block_status=frozenset({403})) == FATAL
+
+
 # ---------------------------------------------------------------- 适配器安全通道
 
 
