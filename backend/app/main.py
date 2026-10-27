@@ -80,6 +80,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 - 注册失败不影响主流程
         logger.warning("采集适配器注册失败", extra={"error": str(exc)})
 
+    # v1.31：采集凭据（第三方 Cookie）健康探测——后台线程延迟首跑，绝不阻塞请求链路
+    try:
+        from app.services import cookie_health_service
+
+        cookie_health_service.start_probe_thread()
+    except Exception as exc:  # noqa: BLE001 - 探测失败不影响主流程
+        logger.warning("凭据健康探测启动失败", extra={"error": str(exc)})
+
     scheduler = None
     try:
         from app.tasks.scheduler import start_scheduler, stop_scheduler

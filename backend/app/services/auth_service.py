@@ -30,18 +30,36 @@ logger = get_logger(__name__)
 
 #: 登录频率限制（进程内滑动窗口，单机足够；多实例部署时应替换为 Redis）
 _login_attempts: dict[str, deque[float]] = defaultdict(deque)
+#: 续期接口频率限制（v1.31）：与登录分开计数，避免正常续期挤占登录额度
+_refresh_attempts: dict[str, deque[float]] = defaultdict(deque)
 
 
-def _check_rate_limit(ip: str) -> None:
+def _sliding_window_guard(
+    bucket: dict[str, deque[float]], ip: str, limit: int, message: str
+) -> None:
+    """进程内滑动窗口限流：60 秒内同一 key 超过 limit 次即拒绝。"""
     import time
 
-    window = _login_attempts[ip]
+    window = bucket[ip]
     threshold = time.time() - 60
     while window and window[0] < threshold:
         window.popleft()
-    if len(window) >= settings.LOGIN_RATE_LIMIT_PER_MINUTE:
-        raise E.too_many_requests("登录过于频繁，请稍后再试")
+    if len(window) >= limit:
+        raise E.too_many_requests(message)
     window.append(time.time())
+
+
+def _check_rate_limit(ip: str) -> None:
+    _sliding_window_guard(
+        _login_attempts, ip, settings.LOGIN_RATE_LIMIT_PER_MINUTE, "登录过于频繁，请稍后再试"
+    )
+
+
+def check_refresh_rate_limit(ip: str) -> None:
+    """续期接口限流：前端单飞后正常每 2 小时 1 次，触发上限基本只可能是探测/爆破。"""
+    _sliding_window_guard(
+        _refresh_attempts, ip, settings.REFRESH_RATE_LIMIT_PER_MINUTE, "续期过于频繁，请稍后再试"
+    )
 
 
 def _token_payload(user: SysUser) -> dict[str, Any]:
@@ -51,6 +69,8 @@ def _token_payload(user: SysUser) -> dict[str, Any]:
         "refreshToken": create_refresh_token(user.id),
         "tokenType": "Bearer",
         "expiresIn": settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        #: 刷新令牌有效期（秒）：前端据此提示「连续 N 天无操作需重新登录」
+        "refreshExpiresIn": settings.REFRESH_TOKEN_EXPIRE_MINUTES * 60,
         "user": {
             "id": user.id,
             "username": user.username,

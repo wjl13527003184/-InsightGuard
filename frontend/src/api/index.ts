@@ -2,7 +2,7 @@
  * 后端接口统一出口（与 `specs/yuqing-analysis-platform.specs.md` 第 6 章接口契约一一对应）。
  */
 import { download, request, saveBlob } from '@/api/request'
-import type { CursorData, PageData } from '@/api/request'
+import type { CursorData, PageData, TokenPayload } from '@/api/request'
 
 export type Dict = Record<string, unknown>
 
@@ -55,13 +55,13 @@ export const authApi = {
   captcha: (username?: string) =>
     request<CaptchaData>({ url: '/auth/captcha', method: 'GET', params: username ? { username } : undefined }),
   login: (payload: LoginPayload) =>
-    request<{ accessToken: string; refreshToken: string; user: Dict }>({
+    request<TokenPayload & { user: Dict }>({
       url: '/auth/login',
       method: 'POST',
       data: payload,
     }),
   refresh: (refreshToken: string) =>
-    request<{ accessToken: string }>({ url: '/auth/refresh', method: 'POST', data: { refreshToken } }),
+    request<TokenPayload>({ url: '/auth/refresh', method: 'POST', data: { refreshToken } }),
   me: () => request<CurrentUser>({ url: '/auth/me' }),
   logout: () => request<Dict>({ url: '/auth/logout', method: 'POST' }),
 }
@@ -118,6 +118,9 @@ export const collectApi = {
   runAdapter: (code: string) => request<Dict>({ url: `/collect/adapters/${code}/run`, method: 'POST' }),
   scheduleAdapter: (code: string, isEnabled: boolean) =>
     request<Dict>({ url: `/collect/adapters/${code}/schedule`, method: 'PUT', data: { isEnabled } }),
+  /** 采集凭据（第三方 Cookie）健康状态（v1.31） */
+  credentials: () => request<Dict[]>({ url: '/collect/credentials' }),
+  probeCredentials: () => request<Dict[]>({ url: '/collect/credentials/probe', method: 'POST' }),
   templates: () => request<Dict>({ url: '/collect/templates' }),
 }
 

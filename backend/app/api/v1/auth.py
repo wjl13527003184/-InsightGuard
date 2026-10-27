@@ -54,8 +54,13 @@ def login(payload: LoginIn, request: Request, db: Annotated[Session, Depends(get
     )
 
 
-@router.post("/refresh", summary="刷新访问令牌")
-def refresh(payload: RefreshIn, db: Annotated[Session, Depends(get_db)]) -> dict:
+@router.post("/refresh", summary="刷新访问令牌（v1.31：前端临期静默续期）")
+def refresh(
+    payload: RefreshIn, request: Request, db: Annotated[Session, Depends(get_db)]
+) -> dict:
+    # 续期不需要旧 access token（它可能刚好过期），只校验 refreshToken 本身；
+    # 因此这里单独限流，防止被当作令牌爆破入口。
+    auth_service.check_refresh_rate_limit(client_ip(request))
     return ok(auth_service.refresh(db, payload.refreshToken))
 
 

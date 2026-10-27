@@ -49,10 +49,17 @@ export const useUserStore = defineStore('user', {
       captcha?: { captchaId?: string; captchaCode?: string },
     ) {
       const data = await authApi.login({ username, password, ...captcha })
-      setTokens(data.accessToken, data.refreshToken)
+      // v1.31：一并记录有效期，供请求拦截器判断「是否临期」并静默续期
+      setTokens(data.accessToken, data.refreshToken, data.expiresIn)
       this.token = data.accessToken
       await this.loadProfile()
       return data
+    },
+
+    /** 令牌被静默续期后同步内存值（request.ts 会广播 yq:token-refreshed） */
+    syncToken() {
+      const token = getToken()
+      if (token) this.token = token
     },
 
     async loadProfile() {

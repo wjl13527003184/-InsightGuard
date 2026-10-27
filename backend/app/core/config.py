@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 10080
+    #: 刷新令牌接口的 IP 频率上限（v1.31）：防止被用来做令牌爆破/探测。
+    REFRESH_RATE_LIMIT_PER_MINUTE: int = 30
     LOGIN_MAX_FAIL: int = 5
     LOGIN_LOCK_MINUTES: int = 15
     LOGIN_RATE_LIMIT_PER_MINUTE: int = 10
@@ -137,6 +139,15 @@ class Settings(BaseSettings):
     COLLECT_QUERY_PLANNER_ENABLED: bool = True
     # 搜索词计划缓存秒数：避免每轮查库，词库变更最多延迟这么久生效。
     COLLECT_QUERY_PLANNER_TTL_SECONDS: int = 300
+
+    # ---------- 采集凭据健康探测（v1.31 增量）----------
+    # 第三方站点的 Cookie 没有服务端续期接口（必须人工登录浏览器再复制），
+    # 因此这里只做「有效性探测 + 失效告警」，明确不做伪造/破解登录态。
+    COOKIE_PROBE_ENABLED: bool = True
+    # 首次探测延迟（秒）：错开启动期建表/预热，避免和请求链路抢资源。
+    COOKIE_PROBE_DELAY_SECONDS: int = 90
+    # 轮询间隔（分钟）：默认 6 小时，一天 4 次、每次最多 3 个请求，风控压力可忽略。
+    COOKIE_PROBE_INTERVAL_MINUTES: int = 360
 
     # ---------- 详情页补全（v1.22 增量）----------
     # 搜索结果只给标题/短摘要时，「主体词与负面词不同句」极易漏判；按需进详情页补正文。

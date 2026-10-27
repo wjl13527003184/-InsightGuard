@@ -9,9 +9,12 @@
 <script setup lang="ts">
 import { onMounted, watch } from 'vue'
 
+import { useTokenHeartbeat } from '@/composables/useTokenHeartbeat'
 import { useAppStore } from '@/stores/app'
 
 const appStore = useAppStore()
+// v1.31：登录令牌心跳（页面可见时每分钟检查一次，临期静默续期）
+useTokenHeartbeat()
 
 onMounted(() => {
   appStore.applyTheme()

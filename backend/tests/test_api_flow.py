@@ -47,6 +47,39 @@ def test_refresh_token(client, admin_token):
     assert response.json()["data"]["accessToken"]
 
 
+def test_refresh_returns_rotated_tokens_and_expiry(client, admin_token):
+    """v1.31：续期必须同时回新的 refreshToken 与有效期，前端才能做滑动续期。"""
+    login = client.post(f"{API}/auth/login", json={"username": "admin", "password": "admin123"}).json()["data"]
+    body = client.post(f"{API}/auth/refresh", json={"refreshToken": login["refreshToken"]}).json()["data"]
+    assert body["accessToken"]
+    assert body["refreshToken"]
+    assert body["expiresIn"] > 0
+    assert body["refreshExpiresIn"] >= body["expiresIn"]
+
+
+def test_refresh_rejects_access_token(client, admin_token):
+    """拿访问令牌当刷新令牌用必须被拒，否则等于绕过了「类型」校验。"""
+    response = client.post(f"{API}/auth/refresh", json={"refreshToken": admin_token})
+    assert response.status_code == 401
+    assert response.json()["code"] == 40102
+
+
+def test_refresh_rejects_garbage(client):
+    response = client.post(f"{API}/auth/refresh", json={"refreshToken": "not-a-jwt-token"})
+    assert response.status_code == 401
+
+
+def test_credential_health_list(client, admin_token):
+    """v1.31：凭据健康接口只回结论，绝不能把 Cookie 值带出来（NFR-008）。"""
+    body = client.get(f"{API}/collect/credentials", headers=auth(admin_token)).json()
+    assert body["code"] == 0
+    codes = {item["platformCode"] for item in body["data"]}
+    assert codes == {"baidu", "weibo", "bilibili"}
+    for item in body["data"]:
+        assert item["status"] in {"valid", "expired", "risk", "unconfigured", "unknown"}
+        assert "BDUSS" not in str(item) and "SUB=" not in str(item)
+
+
 def test_unauthorized_access(client):
     """AC-006：未携带令牌时拒绝访问。"""
     response = client.get(f"{API}/posts")

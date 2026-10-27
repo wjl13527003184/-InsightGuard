@@ -14,7 +14,7 @@ from app.core.deps import CurrentUser, require_permission
 from app.core.response import ok
 from app.core.response import page as page_payload
 from app.db.session import get_db
-from app.services import audit, collect_service, config_service
+from app.services import audit, collect_service, config_service, cookie_health_service
 
 router = APIRouter(tags=["数据采集"])
 
@@ -127,6 +127,31 @@ def list_adapters(
     _: Annotated[CurrentUser, Depends(require_permission("collect:task", "system:config"))],
 ) -> dict:
     return ok(collect_service.list_adapters())
+
+
+@router.get("/collect/credentials", summary="采集凭据（第三方 Cookie）健康状态")
+def list_credentials(
+    _: Annotated[CurrentUser, Depends(require_permission("collect:task", "system:config"))],
+) -> dict:
+    return ok(cookie_health_service.list_health())
+
+
+@router.post("/collect/credentials/probe", summary="立即探测采集凭据是否仍有效")
+def probe_credentials(
+    request: Request,
+    user: Annotated[CurrentUser, Depends(require_permission("collect:import", "system:config"))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    # 同步探测：最多 3 次轻量请求（每平台 1 次，超时 10s），失败也只影响该平台
+    results = cookie_health_service.probe_all(source="manual")
+    audit.record(
+        db, module="collect", action="credential:probe", user=user,
+        after={"results": [
+            {"platform": item["platformCode"], "status": item["status"]} for item in results
+        ]},
+        request=request,
+    )
+    return ok(results)
 
 
 @router.post("/collect/adapters/{code}/run", summary="触发一次采集适配器抓取并入库")

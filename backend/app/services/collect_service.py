@@ -72,6 +72,16 @@ class CollectAdapter(Protocol):
 
 _ADAPTERS: dict[str, CollectAdapter] = {}
 
+#: 适配器 → 凭据平台（v1.31）：采集侧报告 cookieExpired 时回写对应平台的健康状态。
+#: 百度系三个入口共用一份 BAIDU_COOKIE，因此都映射到 baidu。
+_CREDENTIAL_OF_ADAPTER: dict[str, str] = {
+    "baidu_news": "baidu",
+    "tieba": "baidu",
+    "zhihu": "baidu",
+    "weibo": "weibo",
+    "bilibili": "bilibili",
+}
+
 
 def register_adapter(adapter: CollectAdapter) -> None:
     _ADAPTERS[adapter.code] = adapter
@@ -509,6 +519,16 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         }
     posts = list(adapter.fetch(params or {}))
     cookie_expired = bool(getattr(adapter, "cookie_expired", False))
+    if cookie_expired:
+        # v1.31：采集侧已确认登录态失效，立即把凭据健康标红（不必等下一轮定时探测）
+        credential_code = _CREDENTIAL_OF_ADAPTER.get(adapter_code)
+        if credential_code:
+            from app.services import cookie_health_service
+
+            cookie_health_service.mark_from_collect(
+                credential_code,
+                f"{adapter.name} 采集时报告登录态失效，请在 backend/.env 更新对应 Cookie",
+            )
     accounts_saved = _persist_adapter_accounts(adapter, adapter_code)
     fetched_raw = len(posts)
 

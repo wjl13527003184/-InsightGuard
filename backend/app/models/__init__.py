@@ -9,6 +9,7 @@ from app.models.alert import (
     DispatchTimeline,
     DutyRoster,
 )
+from app.models.credential import CollectCredentialHealth
 from app.models.keyword import (
     MonitorKeywordRule,
     MonitorNegativeWord,
@@ -67,6 +68,8 @@ __all__ = [
     "AlertRule", "AlertRecord", "AlertSendLog", "DutyRoster", "DispatchOrder", "DispatchTimeline",
     # task
     "CollectTask", "ReportTask", "AnalysisTask", "YuqingStatDaily", "CollectAdapter",
+    # credential
+    "CollectCredentialHealth",
     # wechat
     "WechatAccount",
 ]

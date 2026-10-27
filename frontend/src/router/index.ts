@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 
 import DefaultLayout from '@/layouts/DefaultLayout.vue'
+import { SessionExpiredError, ensureFreshToken, handleSessionExpired } from '@/api/request'
 import { useUserStore } from '@/stores/user'
 
 const routes: RouteRecordRaw[] = [
@@ -157,6 +158,17 @@ router.beforeEach(async (to) => {
 
   if (!userStore.token) {
     return { name: 'login', query: { redirect: to.fullPath } }
+  }
+
+  // v1.31：进入受保护页面前先确保令牌可用，避免「刚好过期」被弹回登录页
+  try {
+    await ensureFreshToken()
+  } catch (error) {
+    if (error instanceof SessionExpiredError) {
+      handleSessionExpired(error.message)
+      return { name: 'login', query: { redirect: to.fullPath } }
+    }
+    // 续期暂不可用（网络/服务端异常）：带旧令牌继续，由请求拦截器再兜底
   }
 
   if (!userStore.profile) {

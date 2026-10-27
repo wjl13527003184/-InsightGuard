@@ -339,6 +339,39 @@
         列表只保留已实现真实抓取的适配器；出现「未注册」红标说明库里登记了代码中不存在的适配器，
         执行 <code>python scripts/seed_social_adapters.py</code> 即可清退。
       </div>
+
+      <!-- v1.31 采集凭据健康：第三方 Cookie 无法自动续期，只能探测 + 告警 -->
+      <div class="credential-block">
+        <div class="credential-head">
+          <span class="credential-title">采集凭据（第三方 Cookie）</span>
+          <el-button size="small" :loading="probing" @click="probeCredentials">重新检测</el-button>
+        </div>
+        <el-table :data="credentials" size="small" class="collect-table">
+          <el-table-column prop="name" label="平台" min-width="170" show-overflow-tooltip />
+          <el-table-column label="状态" width="88" align="center">
+            <template #default="{ row }">
+              <el-tag :type="credentialTagType(row.status)" size="small">
+                {{ credentialStatusText(row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="说明" min-width="280" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span class="yq-muted">{{ row.message }}</span>
+              <code v-if="row.envKey" class="credential-env">{{ row.envKey }}</code>
+            </template>
+          </el-table-column>
+          <el-table-column label="最近检测" width="150">
+            <template #default="{ row }">
+              <span class="collect-nowrap">{{ row.checkedAt || '未检测' }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="yq-muted mt6">
+          第三方站点的登录态 Cookie 没有服务端续期接口，只能人工登录浏览器后更新 backend/.env；
+          系统每 6 小时自动探测一次（也可手动「重新检测」），失效会在此标红。
+        </div>
+      </div>
     </el-dialog>
 
     <!-- 批量派单 -->
@@ -442,14 +475,62 @@ const adaptersLoading = ref(false)
 const runningCode = ref('')
 const adapters = ref<Record<string, any>[]>([])
 
+// v1.31：采集凭据（第三方 Cookie）健康状态
+const credentials = ref<Record<string, any>[]>([])
+const probing = ref(false)
+
 async function openCollectManager() {
   collectManagerVisible.value = true
   adaptersLoading.value = true
   try {
-    adapters.value = await collectApi.adapters()
+    const [adapterList] = await Promise.all([collectApi.adapters(), loadCredentials()])
+    adapters.value = adapterList
   } finally {
     adaptersLoading.value = false
   }
+}
+
+async function loadCredentials() {
+  try {
+    credentials.value = await collectApi.credentials()
+  } catch {
+    /* 凭据状态是辅助信息，失败不阻断采集管理页 */
+  }
+}
+
+async function probeCredentials() {
+  probing.value = true
+  try {
+    credentials.value = await collectApi.probeCredentials()
+    const abnormal = credentials.value.filter((item) =>
+      ['expired', 'risk'].includes(String(item.status)),
+    )
+    if (abnormal.length) {
+      ElMessage.warning(`${abnormal.length} 个凭据需要处理，请更新对应的 Cookie 配置`)
+    } else {
+      ElMessage.success('凭据检测完成')
+    }
+  } finally {
+    probing.value = false
+  }
+}
+
+function credentialStatusText(status?: string): string {
+  const map: Record<string, string> = {
+    valid: '有效',
+    expired: '已失效',
+    risk: '被风控',
+    unconfigured: '未配置',
+    unknown: '未知',
+  }
+  return map[String(status)] || '未知'
+}
+
+function credentialTagType(status?: string): 'success' | 'danger' | 'warning' | 'info' {
+  if (status === 'valid') return 'success'
+  if (status === 'expired') return 'danger'
+  if (status === 'risk') return 'warning'
+  return 'info'
 }
 
 async function toggleAdapter(row: Record<string, any>, enabled: boolean) {
@@ -751,5 +832,36 @@ onMounted(async () => {
 
 .collect-table :deep(.el-table__body-wrapper) {
   overflow-x: auto;
+}
+
+/* v1.31 采集凭据健康区块：与适配器列表视觉分层，提示「这是另一类需要人工维护的配置」 */
+.credential-block {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--el-border-color);
+}
+
+.credential-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.credential-title {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.credential-env {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--el-fill-color-light);
+  font-size: 12px;
+}
+
+.mt6 {
+  margin-top: 6px;
 }
 </style>
