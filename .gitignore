@@ -50,3 +50,5 @@ Thumbs.db
 
 # Office 打开文档时生成的临时锁文件（~$xxx.pptx / ~$xxx.docx）
 ~$*
+backend/uvicorn.*.log
+frontend/vite.*.log
