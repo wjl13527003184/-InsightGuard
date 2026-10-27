@@ -257,6 +257,7 @@ def test_zhihu_fetch_parses_links_and_dates(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr("app.services.adapters.base.time.sleep", lambda _s: None)
     monkeypatch.setattr(settings, "COLLECT_ZHIHU_ENABLED", True, raising=False)
     monkeypatch.setattr(settings, "COLLECT_ZHIHU_QUERIES", 1, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_ZHIHU_SOURCES", "m_baidu", raising=False)
     monkeypatch.setattr(settings, "COLLECT_PROBE_WORDS", "投诉", raising=False)
     monkeypatch.setattr(settings, "COLLECT_QUERY_PLANNER_ENABLED", False, raising=False)
     adapter = ZhihuAdapter()
@@ -334,7 +335,9 @@ def test_zhihu_reuses_baidu_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
     """不带 Cookie 访问 m.baidu.com 只回 1.4KB 空壳页（0 条链接），必须复用 BDUSS。"""
     monkeypatch.setattr(settings, "BAIDU_COOKIE", "BDUSS=test-zhihu", raising=False)
     adapter = ZhihuAdapter()
-    assert "BDUSS=test-zhihu" in adapter.session.headers.get("Cookie", "")
+    assert "BDUSS=test-zhihu" in adapter._source_headers("m_baidu").get("Cookie", "")
+    # 搜狗不归属百度账号，不该带百度凭据
+    assert "Cookie" not in adapter._source_headers("sogou")
 
 
 def test_zhihu_result_text_filters_css_and_recovers_abstract(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -355,3 +358,62 @@ def test_zhihu_result_text_filters_css_and_recovers_abstract(monkeypatch: pytest
     # 摘要从转义 JSON 残留里捞回，且把 JSON 结构字符挡在正文外
     assert "白云会计学院" in post.content
     assert "isSingleLine" not in post.content
+
+
+# ---------------------------------------------------------------- 多发现源（v1.30）
+
+_ZHIHU_HTML_B = """
+<html><body>
+<div class="c-result">
+  <a href="https://www.zhihu.com/question/49170637">广东白云学院很差吗? - 知乎</a>
+  <span>2024年5月20日</span>
+</div>
+<div class="c-result">
+  <a href="https://www.zhihu.com/question/777888999">白云学院后勤处态度恶劣 - 知乎</a>
+  <span>2025年3月1日</span>
+</div>
+</body></html>
+"""
+
+
+def _zhihu_ready(monkeypatch: pytest.MonkeyPatch, sources: str) -> None:
+    monkeypatch.setattr("app.services.adapters.base.time.sleep", lambda _s: None)
+    monkeypatch.setattr(settings, "COLLECT_ZHIHU_ENABLED", True, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_ZHIHU_QUERIES", 1, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_ZHIHU_SOURCES", sources, raising=False)
+    monkeypatch.setattr(settings, "COLLECT_PROBE_WORDS", "投诉", raising=False)
+    monkeypatch.setattr(settings, "COLLECT_QUERY_PLANNER_ENABLED", False, raising=False)
+
+
+def test_zhihu_merges_sources_and_dedupes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """多源结果合并：同一问题只入库一次，不同源的问题都要收。"""
+    _zhihu_ready(monkeypatch, "m_baidu,pc_baidu")
+    adapter = ZhihuAdapter()
+    _wire(adapter, [FakeResponse(text=_ZHIHU_HTML), FakeResponse(text=_ZHIHU_HTML_B)])
+
+    posts = adapter.fetch({"keyword": "广东白云学院", "maxQueries": 1})
+    urls = [post.url for post in posts]
+    assert len(urls) == 3  # 49170637 两个源各命中一次，只保留一条
+    assert len(set(urls)) == len(urls)
+    assert any(url.endswith("/777888999") for url in urls)
+    assert adapter.metrics.pages == 2
+
+
+def test_zhihu_blocked_source_skips_only_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    """单源被风控只跳过该源：不熔断整轮、不影响后续源出数据。"""
+    _zhihu_ready(monkeypatch, "m_baidu,pc_baidu")
+    adapter = ZhihuAdapter()
+    _wire(adapter, [FakeResponse(status_code=200, text="百度安全验证"), FakeResponse(text=_ZHIHU_HTML_B)])
+
+    posts = adapter.fetch({"keyword": "广东白云学院", "maxQueries": 1})
+    assert len(posts) == 2
+    assert adapter.metrics.blocked == 1
+    assert adapter.cooldown.active() is False
+
+
+def test_zhihu_unknown_source_falls_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    _zhihu_ready(monkeypatch, "not_exist")
+    adapter = ZhihuAdapter()
+    _wire(adapter, [FakeResponse(text=_ZHIHU_HTML_B)])
+
+    assert len(adapter.fetch({"keyword": "广东白云学院", "maxQueries": 1})) == 2

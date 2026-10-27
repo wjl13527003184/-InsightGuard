@@ -181,6 +181,8 @@ class BaseAdapter(ABC):
         validator: Callable[[str, requests.Response], str | None] | None = None,
         block_reason: str | None = None,
         block_status: frozenset[int] | None = None,
+        trip_on_block: bool = True,
+        headers: dict[str, str] | None = None,
     ) -> str | None:
         """通用 HTML 抓取：频控 + 配额 + 风控识别 + 有限重试。
 
@@ -191,6 +193,10 @@ class BaseAdapter(ABC):
 
         `block_status` 声明「该站点的这些状态码等同风控」（如贴吧 403），
         命中即熔断并进入冷却，不再按普通 4xx 每轮重撞。
+
+        `trip_on_block=False` 供「多入口发现」类适配器使用：本入口被风控只跳过
+        该入口（记一次 blocked 指标），不熔断整轮——否则一个搜索引擎挂掉就会把
+        同平台其它入口一起拖停。
         """
         last_error = ""
         for attempt in range(1, max(1, attempts) + 1):
@@ -200,6 +206,7 @@ class BaseAdapter(ABC):
                 timeout=timeout,
                 params=params,
                 allow_redirects=allow_redirects,
+                headers=headers,
             )
             if resp is None:
                 if self.blocked_reason is not None or self.quota.exhausted:
@@ -236,10 +243,18 @@ class BaseAdapter(ABC):
                         continue
                 return html
             if verdict == BLOCKED:
-                self.mark_blocked(
-                    block_reason or "命中验证码/登录跳转，需更新 Cookie 或降低频率",
-                    status=resp.status_code,
-                )
+                reason = block_reason or "命中验证码/登录跳转，需更新 Cookie 或降低频率"
+                if trip_on_block:
+                    self.mark_blocked(reason, status=resp.status_code)
+                else:
+                    # 多入口场景：只记指标并放弃该入口，不 trip 冷却
+                    self.metrics.blocked += 1
+                    self.warn(
+                        "入口命中风控，跳过该入口（不熔断整轮）",
+                        reason=reason,
+                        status=resp.status_code,
+                        url=(url or "")[:120],
+                    )
                 return None
             if verdict == RETRY:
                 last_error = f"HTTP {resp.status_code}"

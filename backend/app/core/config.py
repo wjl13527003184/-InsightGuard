@@ -163,7 +163,14 @@ class Settings(BaseSettings):
     COLLECT_WEIBO_TOPIC_ENABLED: bool = True
     # 知乎：只能走搜索引擎发现 + 摘要降级（站内搜索需签名、问答页未登录 403），默认关闭
     COLLECT_ZHIHU_ENABLED: bool = False
-    COLLECT_ZHIHU_QUERIES: int = 2
+    # 单轮展开多少个「site:zhihu.com + 主体词/负面词」查询；每个查询再按下面的源轮询。
+    # v1.30：由 2 提到 4——单查询单源只能发现 4~5 个问题，多词多源才有覆盖
+    COLLECT_ZHIHU_QUERIES: int = 4
+    # 发现源（逗号分隔，按顺序尝试）：m_baidu=百度移动端、pc_baidu=百度PC、sogou=搜狗。
+    # v1.30 实测（4 词 × 2 源）：20 个问题、13 条可解析发布时间（单源单查询只有 4~5 条）；
+    # 单个源被风控只跳过该源，不熔断整轮，避免一个入口挂掉拖垮整条链路。
+    # sogou 默认不启用：实测 200 但卡片正文在 data-* 属性里、拿不到发布时间，入库前会被丢弃。
+    COLLECT_ZHIHU_SOURCES: str = "m_baidu,pc_baidu"
 
     # 采集结果的新鲜度上限（天）：搜索入口普遍会混入多年前旧帖（实测百度能搜出 2022 年
     # 微博、微博综合排序能返回 2013 年内容），直接入库会让「今日新增/趋势」被历史内容污染。

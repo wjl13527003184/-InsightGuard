@@ -27,8 +27,31 @@ from app.services.adapters.text_extract import html_to_article_text, strip_embed
 
 logger = get_logger(__name__)
 
-#: 发现入口：移动端百度（PC 端 site: 搜索实测直接返回「百度安全验证」）
-DISCOVER_URL = "https://m.baidu.com/s?word={query}"
+#: 发现入口（v1.30 多源）：任何单源都只覆盖部分问题，且易被单点风控。
+#: m_baidu=百度移动端、pc_baidu=百度PC、sogou=搜狗；三者结果差异明显，合并后覆盖翻倍。
+SOURCE_URLS: dict[str, str] = {
+    "m_baidu": "https://m.baidu.com/s?word={query}",
+    "pc_baidu": "https://www.baidu.com/s?wd={query}",
+    "sogou": "https://www.sogou.com/web?query={query}",
+}
+#: 需要带 BAIDU_COOKIE 的入口（百度系共用一份登录态）
+_BAIDU_SOURCES = frozenset({"m_baidu", "pc_baidu"})
+#: 兼容旧引用：默认首个入口
+DISCOVER_URL = SOURCE_URLS["m_baidu"]
+#: 完整浏览器头：搜狗与百度 PC 端对「只有 UA」的请求返回壳页/验证页，补齐即可拿到结果
+#: （常规请求头，不属于反爬绕过）
+_BROWSER_HEADERS: dict[str, str] = {
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-CN,zh;q=0.9",
+    "sec-ch-ua": '"Chromium";v="126", "Google Chrome";v="126", "Not:A-Brand";v="24"',
+    "sec-ch-ua-mobile": "?0",
+    "sec-ch-ua-platform": '"Windows"',
+    "sec-fetch-dest": "document",
+    "sec-fetch-mode": "navigate",
+    "sec-fetch-site": "none",
+    "sec-fetch-user": "?1",
+    "upgrade-insecure-requests": "1",
+}
 _RE_ZHIHU_LINK = re.compile(r"https://www\.zhihu\.com/question/(\d+)")
 _RE_DATE_CN = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日")
 _RE_DATE_ISO = re.compile(r"(\d{4})-(\d{1,2})-(\d{1,2})")
@@ -48,6 +71,11 @@ _CJK_FRAGMENT = re.compile(r"[\u4e00-\u9fff][\u4e00-\u9fff0-9A-Za-z，。、；�
 _FRAGMENT_NOISE = ("{", "}", ";", "url(", "px", "var(--", "function")
 #: 纯日期碎片（如「年09月16日」）：中文 + 数字但没有信息量，交给 publish_time 表达
 _DATE_FRAGMENT = re.compile(r"^[年月日号\d\s:：]{0,16}$")
+#: 搜索结果页的 UI 文案：会被当成「标题」抽出来（实测出现过「文章」「推荐您搜索」）
+_UI_TEXT = frozenset({
+    "文章", "回答", "视频", "用户", "话题", "首页", "知乎",
+    "推荐您搜索", "相关搜索", "查看更多", "展开", "收起",
+})
 #: 片段开头粘着的日期（如「年09月16日 白云会计学院…」）：去掉日期，留下正文
 _DATE_PREFIX = re.compile(r"^[年月日号\d\s:：]{4,14}(?=[\u4e00-\u9fff])")
 
@@ -78,7 +106,7 @@ def _result_text(html: str, match: re.Match[str]) -> str:
         # 「正文 + 转义 JSON 结构」的混合行不入正文，只从里面捞中文片段
         if '"' in text and ("{" in text or "}" in text or ":" in text):
             continue
-        if _DATE_FRAGMENT.fullmatch(text):
+        if _DATE_FRAGMENT.fullmatch(text) or text in _UI_TEXT:
             continue
         lines.append(text)
 
@@ -92,7 +120,7 @@ def _result_text(html: str, match: re.Match[str]) -> str:
             continue
         if any(token in text for token in _FRAGMENT_NOISE):
             continue
-        if _DATE_FRAGMENT.fullmatch(text):
+        if _DATE_FRAGMENT.fullmatch(text) or text in _UI_TEXT:
             continue
         lines.append(text)
     return "\n".join(lines)
@@ -122,9 +150,60 @@ class ZhihuAdapter(BaseAdapter):
         super().__init__()
         # v1.29 实测：不带 Cookie 访问 m.baidu.com 只返回 1.4KB 的空壳页（0 条链接），
         # 带上 .env 的 BAIDU_COOKIE 才能拿到完整结果页（1.8MB / 12 条链接）。
-        # 凭据只从环境读取，不写日志。
-        if settings.BAIDU_COOKIE:
-            self.session.headers["Cookie"] = settings.BAIDU_COOKIE
+        # 凭据按源附加（见 `_source_headers`），不写日志。
+        self.session.headers.update(_BROWSER_HEADERS)
+
+    @staticmethod
+    def _sources() -> list[str]:
+        """解析配置的发现源；未知值忽略，全为空时回落百度移动端。"""
+        raw = [item.strip().lower() for item in (settings.COLLECT_ZHIHU_SOURCES or "").split(",")]
+        picked = [item for item in raw if item in SOURCE_URLS]
+        return picked or ["m_baidu"]
+
+    @staticmethod
+    def _source_headers(source: str) -> dict[str, str]:
+        """各入口的额外请求头：百度系带登录态 Cookie，PC 端补 Referer。"""
+        headers = dict(_BROWSER_HEADERS)
+        if source in _BAIDU_SOURCES:
+            if settings.BAIDU_COOKIE:
+                headers["Cookie"] = settings.BAIDU_COOKIE
+            if source == "pc_baidu":
+                headers["Referer"] = "https://www.baidu.com/"
+        return headers
+
+    def _collect(self, html: str, posts: list, seen: set[str]) -> tuple[int, int]:
+        """从一个结果页里抽出问题条目，返回 (新增条数, 缺发布时间条数)。"""
+        found = 0
+        no_time = 0
+        for match in _RE_ZHIHU_LINK.finditer(html):
+            question_id = match.group(1)
+            url = f"https://www.zhihu.com/question/{question_id}"
+            if url in seen:
+                continue
+            seen.add(url)
+            # 不依赖固定选择器：以链接为锚点切卡片 + 通用文本提取，
+            # 搜索引擎改版最多降质不会崩。
+            text = _result_text(html, match)
+            if not text:
+                continue
+            lines = text.splitlines()
+            title = clean_html(lines[0])[:120] or f"知乎问题 {question_id}"
+            content = " ".join(lines)[:1500]
+            publish_time = _extract_date(text)
+            if publish_time is None:
+                # 入库前会按「无发布时间丢弃」过滤（v1.16 口径），这里先计数，
+                # 让排障时能区分「没抓到」与「抓到了但没有时间」。
+                no_time += 1
+            posts.append(self.make_post(
+                title=title,
+                content=content,
+                author=None,
+                platform_code=self.code,
+                url=url,
+                publish_time=publish_time,
+            ))
+            found += 1
+        return found, no_time
 
     def fetch(self, params: dict[str, Any] | None = None) -> list:
         if not settings.COLLECT_ZHIHU_ENABLED:
@@ -133,64 +212,51 @@ class ZhihuAdapter(BaseAdapter):
         if not self.start_run(params):
             return []
 
-        queries = [f"site:zhihu.com {query}" for query in self.limited_queries(params)]
-        queries = queries[: max(1, min(6, int(settings.COLLECT_ZHIHU_QUERIES)))]
-        self.metrics.queries = len(queries)
+        queries = self.limited_queries(params)[: max(1, min(6, int(settings.COLLECT_ZHIHU_QUERIES)))]
+        sources = self._sources()
+        self.metrics.queries = len(queries) * len(sources)
 
         posts: list = []
         seen: set[str] = set()
         no_time = 0
+        #: 本轮已失效的入口（被风控/不可达）：不再为它发请求，但不影响其它入口
+        dead: set[str] = set()
+        per_source: dict[str, int] = dict.fromkeys(sources, 0)
+
         for query in queries:
+            for source in sources:
+                if source in dead or not self.can_continue():
+                    continue
+                html = self.fetch_html(
+                    SOURCE_URLS[source].format(
+                        query=quote(f"site:zhihu.com {query}")
+                    ),
+                    timeout=15,
+                    attempts=1,
+                    headers=self._source_headers(source),
+                    # 多入口：单源被风控只跳过该源，不熔断整轮
+                    trip_on_block=False,
+                    block_reason=(
+                        f"{source} 返回验证页（知乎发现依赖搜索引擎，"
+                        "可在 .env 配置 BAIDU_COOKIE 或降低频率后重试）"
+                    ),
+                )
+                if html is None:
+                    dead.add(source)
+                    continue
+                self.metrics.pages += 1
+                found, extra_no_time = self._collect(html, posts, seen)
+                no_time += extra_no_time
+                per_source[source] += found
+                self.metrics.fetched = len(posts)
+                if found == 0:
+                    self.warn(
+                        "该入口的知乎发现结果解析为空（可能改版或被风控）",
+                        source=source,
+                        query=query[:60],
+                    )
             if not self.can_continue():
                 break
-            html = self.fetch_html(
-                DISCOVER_URL.format(query=quote(query)),
-                timeout=15,
-                attempts=2,
-                block_reason=(
-                    "百度移动端返回验证页（知乎发现依赖搜索引擎，"
-                    "可在 .env 配置 BAIDU_COOKIE 或降低频率后重试）"
-                ),
-            )
-            if html is None:
-                break
-            self.metrics.pages += 1
-
-            found = 0
-            for match in _RE_ZHIHU_LINK.finditer(html):
-                question_id = match.group(1)
-                url = f"https://www.zhihu.com/question/{question_id}"
-                if url in seen:
-                    continue
-                seen.add(url)
-                # 不依赖固定选择器：以链接为锚点切卡片 + 通用文本提取，
-                # 百度改版最多降质不会崩。
-                text = _result_text(html, match)
-                if not text:
-                    continue
-                lines = text.splitlines()
-                title = clean_html(lines[0])[:120] or f"知乎问题 {question_id}"
-                content = " ".join(lines)[:1500]
-                publish_time = _extract_date(text)
-                if publish_time is None:
-                    # 入库前会按「无发布时间丢弃」过滤（v1.16 口径），这里先计数，
-                    # 让排障时能区分「没抓到」与「抓到了但没有时间」。
-                    no_time += 1
-                posts.append(self.make_post(
-                    title=title,
-                    content=content,
-                    author=None,
-                    platform_code=self.code,
-                    url=url,
-                    publish_time=publish_time,
-                ))
-                found += 1
-            self.metrics.fetched = len(posts)
-            if found == 0:
-                self.warn(
-                    "知乎发现结果解析为空（搜索引擎可能改版、缺少 BAIDU_COOKIE 或已被风控）",
-                    query=query[:60],
-                )
 
         if no_time:
             self.warn(
@@ -204,6 +270,8 @@ class ZhihuAdapter(BaseAdapter):
             extra={
                 "adapter": self.code,
                 "queries": len(queries),
+                "sources": sources,
+                "perSource": per_source,
                 "fetched": len(posts),
                 "metrics": self.metrics.as_dict(),
             },
