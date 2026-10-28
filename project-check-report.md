@@ -456,6 +456,37 @@
 
 **副产物**：`README.md` 第 5 节重写——原「跑完 pytest 必须清理演示库」的指引已随 ERR-001 失效，现改为「测试跑在独立库，无需清理」，避免后续维护者继续按旧流程操作。
 
+### 批次 4（P1）—— 已完成，2026-10-28
+
+| 条目 | 结论 | 关键改动 |
+|---|---|---|
+| ERR-004 无版本化迁移 | ✅ resolved | 新增 `backend/alembic.ini`（**纯 ASCII**，避免 Windows 下 configparser 按 GBK 读取报错）、`alembic/env.py`（URL 取自 `settings.database_url` 并转义 `%`，导入 `app.models` 注册元数据）、`alembic/script.py.mako`、基线 `versions/0001_baseline.py`（`create_all(checkfirst=True)`；`downgrade()` 明确不 drop 业务表）；README 固化「新库 init_db + stamp / 已有库 upgrade head」两条路径与「改表必须新增 revision」的规则 |
+
+**验证**（实测，均在独立测试库 `yuqingfenxi_test` 上）：
+
+| 命令 | 输出 |
+|---|---|
+| `python -m alembic upgrade head` | `Running upgrade -> 0001_baseline` |
+| `python -m alembic current` | `0001_baseline (head)` |
+| `python -m alembic check` | `No new upgrade operations detected.`（基线 == 模型，漂移检测可用） |
+
+**残留说明**：17 个 `migrate_*` 脚本未逐个改写成 revision——它们已在演示库执行过，硬改成 revision 会引入「重复执行/顺序错乱」风险。正确做法是**此后只加 revision**，旧脚本保留为历史记录（README 已写明）。若要在新环境完全由 alembic 建库，用 `upgrade head` 即可。
+
+---
+
+## 九、剩余待办（未在本次修复范围）
+
+| 条目 | 优先级 | 说明 |
+|---|---|---|
+| RISK-001 单进程状态 | P1 | 限流/熔断/验证码/缓存仍是进程内状态，扩多副本前必须先做共享状态（Redis）。已写入规约 v1.34 说明 |
+| RISK-005 分页契约 | P2 | `PageParams` 仍未启用；19 处手写 `Query(1, ge=1)/Query(20, le=200)` 边界一致，仅 `ai.py` 为 `le=100`（消息列表刻意更小）。属「了解且接受」的现状 |
+| RISK-006 响应模型 | P1 | 接口仍统一 `-> dict`，前端 `Record<string, any>` 依旧；本批只补齐了「契约变更会被测试发现」这一层（超管权限改动被 `test_api_flow` 拦住即是例证） |
+| RISK-007 巨型组件 | P2 | `MonitorListView`(889→约 910 行) / `LoginView`(942) / `KeywordView` 三套手写分页未拆 |
+| RISK-009 按需引入 | P1 | Element Plus 与图标仍全量注册；**注意**菜单/StatCard/路由 meta 都用字符串图标名 + `<component :is>`，改按需前必须先建显式图标注册表，否则图标会整片消失 |
+| RISK-010 ECharts 升级 | P2 | 仍锁 `^5.5.1`（moderate XSS 公告），升级到 6.x 属 breaking change，需回归 `chartOptions.ts` |
+| RISK-013 前端四件套 | P2 | `FilterBar`/`useFilters`/`DataTable`/`useDownload` 未抽 |
+| ERR-005 lint 本机阻塞 | — | 本机 npm 镜像包文件缺失导致 `npm run lint` 无法运行，需在干净环境/CI 验证 |
+
 ---
 
 ## 附录

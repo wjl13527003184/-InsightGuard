@@ -41,12 +41,23 @@
 cd backend
 python -m pip install -r requirements.txt          # 首次安装依赖
 python scripts/init_db.py                          # 建库 + 建表 + 种子数据（幂等）
+python -m alembic stamp 0001_baseline              # 已有库：打上迁移版本基线（不动表结构）
 python scripts/init_db.py --with-demo 300          # 可选：同时生成 300 条演示舆情
 python scripts/seed_baiyun_keywords.py             # 可选：切换为「广东白云学院」主题词与来源字典
 ```
 
-建表由 SQLAlchemy `Base.metadata.create_all` 完成（项目未启用 Alembic），共 **35 张表**
-（**33 张业务表** + 2 张多对多关联表 `sys_user_role` / `sys_role_permission`）。
+建表演进两条路径（v1.35 起）：
+
+| 场景 | 做法 |
+| --- | --- |
+| 全新演示环境 | `init_db.py` 建全部表 + 种子，再 `alembic stamp 0001_baseline` 记录版本 |
+| 已有库升级 | `python -m alembic upgrade head`（只执行尚未应用的 revision） |
+
+> **数据库变更规则**：任何表结构改动都必须新增一个 revision
+> （`python -m alembic revision -m "add xxx column"`），不再手写 `migrate_*.py`。
+> 提交前用 `python -m alembic check` 自检「模型与库是否漂移」——
+> 输出 `No new upgrade operations detected.` 才算一致。
+> 注意 `alembic.ini` 必须保持纯 ASCII（Windows 下 configparser 按 GBK 读取）。
 
 ### 2.2 启动后端
 
