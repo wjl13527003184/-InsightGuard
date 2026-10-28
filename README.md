@@ -4,11 +4,12 @@
 并在其之上提供情感倾向分析、热点话题聚类、传播路径与影响力分析、趋势可视化、关键词与语义检索、
 多维统计报表、分级预警与闭环派单处置、角色权限与操作审计能力。
 
-- 规约文档：`specs/yuqing-analysis-platform.specs.md`（**v1.9**，已生效，变更历史见规约第 11 节）
+- 规约文档：`specs/yuqing-analysis-platform.specs.md`（**v1.33**，已生效，变更历史见规约第 11 节）
 - 结构化提示词（过程产物）：`specs/_structured-prompt-draft.md`
-- 项目口述稿（STAR 版）：`项目概述.md`
+- 项目口述稿（STAR 版）：`docs/舆情分析概述.md`
 - 项目质量检查报告：`project-check-report.md`
-- 参考材料：`舆情监控系统-完整说明书.pdf`、`校园舆情分析工作流.png`、`code/舆情监控工作流V2.py`
+- 参考材料（非运行依赖）：`docs/舆情监控系统-完整说明书.pdf`、`docs/校园舆情分析工作流.png`、
+  `docs/校园舆情分析平台PPT.pptx`、`docs/legacy-langgraph/舆情监控工作流V2.py`
 
 > 当前演示库主题为「**广东白云学院**」（见规约 v1.6）：主体词、负面词与来源字典由
 > `backend/scripts/seed_baiyun_keywords.py` 幂等写入，并停用 `init_db.py` 预置的深大演示主体词。
@@ -136,10 +137,15 @@ yuqingfenxi-demo/
 │       ├── styles/        # 全局样式与暗色主题变量
 │       ├── utils/         # 字典配色、图表配置、格式化、常量
 │       └── views/         # 12 个页面 + system/ 8 个页面（见第 4 节）
-├── code/                  # 参考实现（LangGraph 教学脚本，非运行依赖）
+├── docs/                  # 交付与参考材料（说明书 PDF / PPT / 流程图 / 口述稿）
+│   └── legacy-langgraph/  # 早期 LangGraph 教学脚本（非运行依赖，仅作参考）
+├── specs/                 # 需求规约（唯一需求来源）
 ├── start-backend.cmd / start-frontend.cmd   # Windows 一键启动
-└── 启动.txt / 项目概述.md / project-check-report.md
+└── 启动.txt / project-check-report.md
 ```
+
+> 根目录只保留代码、规约、启动脚本与检查报告；交付物与遗留演示统一收在 `docs/`，
+> 避免工具链把根目录误判为多工程仓库。
 
 ---
 
@@ -173,22 +179,26 @@ yuqingfenxi-demo/
 ## 5. 验证与测试
 
 ```bash
-cd backend
-python -m pytest -q                 # 单元 + 端到端，共 98 个用例
-python -m ruff check app tests scripts  # 静态检查（配置见 backend/ruff.toml）
-python scripts/smoke_test.py        # 真实启动服务并依次调用关键接口
-python scripts/fix_stuck_tasks.py   # 运维：清理进程重启后滞留的 queued/running 任务
-python scripts/reset_alert_rules.py # 运维：把分级预警规则恢复为说明书默认口径（50/70/90）
+# 一键门禁（= ruff + pytest + npm ci + lint + type-check + test + build）
+bash scripts/ci.sh
 
-# 必做：pytest 直接跑在演示库上，跑完立即清掉测试数据，避免污染演示环境
-python scripts/clear_demo_data.py --include-sample-import --include-test-artifacts --dry-run
-python scripts/clear_demo_data.py --include-sample-import --include-test-artifacts
+cd backend
+python -m pytest -q                     # 单元 + 端到端，全量约 290 个用例
+python -m ruff check .                  # 静态检查（配置见 backend/ruff.toml）
+python scripts/smoke_test.py            # 真实启动服务并依次调用关键接口
+python scripts/fix_stuck_tasks.py       # 运维：清理进程重启后滞留的 queued/running 任务
+python scripts/reset_alert_rules.py     # 运维：把分级预警规则恢复为默认口径（50/70/90）
+
+cd ../frontend
+npm run lint                            # ESLint（eslint.config.mjs）
+npm run type-check                      # vue-tsc --noEmit
+npm run test                            # Vitest（src/**/*.spec.ts）
 ```
 
-> pytest 每个用例都会创建「测试主体{时间戳}」「测试负面{N}」、上传 `posts.csv` / `errors.csv`、
-> 造 `example.com` 舆情与「自动化批量忽略」工单。`--include-test-artifacts` 会连带清理这些残留，
-> `--include-sample-import` 清理 `example.com` 舆情；真实采集（adapter）与真实导入数据不受影响。
-> 清理后按 `source_type` / `platform_code` 复核剩余数据，确认只剩真实数据再演示。
+> **测试库隔离（v1.33）**：`pytest` 不再写业务库。`conftest.py` 会把 `settings.DB_NAME`
+> 切到 `<DB_NAME>_test`（可用环境变量 `TEST_DB_NAME` 覆盖），启动时 drop/create 该库并写入与
+> 生产同源的种子数据；库名不含 `test` 或与业务库相同会**直接中止**。
+> 因此跑完测试**不需要**再清理演示库；`scripts/clear_demo_data.py` 仅用于清理手工造数/示例导入。
 
 - 单元测试：
   - `tests/test_matcher.py`（9 例）——按词匹配、否定抑制、白名单、灵敏度阈值、窗口限制。
@@ -198,7 +208,8 @@ python scripts/clear_demo_data.py --include-sample-import --include-test-artifac
   - `tests/test_task_polling.py`（3 例）——异步任务轮询的截止时间语义（不依赖数据库）。
   - `tests/test_ingest_terms.py`（3 例）——倒排表构造的过滤规则与 `pos` 定位（不依赖数据库）。
 - 端到端测试：`tests/test_api_flow.py`（32 例），覆盖 AC-001 ~ AC-015 抽样，含导入过滤与错误明细、误报与软删除、派单闭环与时间线、看板、检索、聚类、报表（含 PDF 中文字体）、配置密钥掩码、乐观锁冲突、批量逐条结果、操作日志。
-- 前端校验：`npm run type-check`（`vue-tsc --noEmit`）与 `npm run build`（构建已内置类型检查）。
+- 前端校验：`npm run lint`（ESLint）、`npm run type-check`（`vue-tsc --noEmit`）、
+  `npm run test`（Vitest，覆盖 composables/utils 等纯逻辑）、`npm run build`（构建已内置类型检查）。
 - 静态检查：`python -m ruff check app tests scripts`（`backend/ruff.toml`，启用 E4/E7/E9 + F + I + B 规则）。
 
 > **用例与演示数据已解耦**：`test_import_negative_only` 会自建主体词与「主体词 + 负面词」规则、结束后清理，

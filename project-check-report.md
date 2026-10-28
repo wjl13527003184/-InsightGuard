@@ -444,6 +444,18 @@
 
 **过程中发现并修正**：把超管权限改为「返回空集」会破坏 `/auth/me` 的 `permissions` 契约（`test_api_flow` 立即失败）——已改为「超管共用全量缓存」，契约与性能兼得。这也说明「接口契约必须有测试兜住」这条建议（RISK-006）不是纸面功夫。
 
+### 批次 3（P1/P2 混合）—— 已完成，2026-10-28
+
+| 条目 | 结论 | 关键改动 |
+|---|---|---|
+| RISK-011 任务无超时/无重试 | ✅ resolved | `tasks/scheduler.py` 新增 `run_job()` 统一执行壳：单次超时（默认 300s，`materialize_stats` 120s、`rebuild_propagation` 900s 等可覆盖）、异常有限重试（超时不重试）、运行态落 `_JOB_STATE` 并由 `job_status()` 暴露 `lastStatus/lastError/lastCostMs`；新增 `TASK_JOB_TIMEOUT_SECONDS` / `TASK_JOB_MAX_RETRY` 配置；新增 `tests/test_job_runner.py`（成功 / 重试后失败 / 超时不阻塞） |
+| RISK-014 根目录混杂 | ✅ resolved | 说明书 PDF / PPT / 流程图 / 口述稿移入 `docs/`；早期 LangGraph 教学脚本移入 `docs/legacy-langgraph/`；根目录只留代码、规约、启动脚本与检查报告；README 目录树与引用路径同步 |
+| ERR-005 前端无 lint/test/CI | ⚠️ 部分解决 | 已新增 `eslint.config.mjs`（ESLint 9 flat config）、`vitest.config.ts`、`src/composables/usePagedList.spec.ts`（3 项）、`npm run lint/test` 脚本，以及可移植门禁 `scripts/ci.sh`（ruff + pytest + npm ci + lint + type-check + test + build）。**`npm run lint` 在本机无法运行**：npm 镜像存在包文件缺失（`eslint` 内部模块 `shared/assert`、`esutils` 版本 notarget），属环境问题，需在干净环境/CI 执行；`npm run test` 本机可用并通过 |
+
+**验证**（实测）：`ruff check` 全通过；`pytest` 全量通过；`npm run type-check` 通过；`npm run test` 3 passed。
+
+**副产物**：`README.md` 第 5 节重写——原「跑完 pytest 必须清理演示库」的指引已随 ERR-001 失效，现改为「测试跑在独立库，无需清理」，避免后续维护者继续按旧流程操作。
+
 ---
 
 ## 附录
