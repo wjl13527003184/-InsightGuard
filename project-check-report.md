@@ -481,7 +481,7 @@
 | RISK-001 单进程状态 | P1 | ✅ 已解决 | `core/state.py` 提供 `StateStore` 接口 + 内存/Redis 双实现；验证码已迁入；多 worker + 内存后端启动即告警；`/system/status` 暴露 `stateStore.multiInstanceReady` |
 | RISK-006 响应模型 | P1 | ⚠️ 前半完成 | `app/schemas/` + `responses` 声明 + `docs/openapi.json` + 4 项契约测试已落地；**前端 TS 类型生成未做**（需 openapi-typescript，本机 npm 拉不下来） |
 | RISK-009 按需引入 | P1 | ⚠️ 前半完成 | 图标白名单已落地（element chunk 1090→961 kB）；**组件级按需引入未做**（需 unplugin-vue-components，同受 npm 阻塞） |
-| RISK-007 巨型组件 | P2 | ⚠️ 第一步 | 采集管理已拆为 `CollectManagerDialog.vue`，`MonitorListView` 889→646 行；`LoginView`(942，其中 634 行 CSS) 与 `KeywordView`（3 套手写分页）未动 |
+| RISK-007 巨型组件 | P2 | ⚠️ 2/3 | 采集管理已拆为 `CollectManagerDialog.vue`（`MonitorListView` 909→646 行）；`LoginView` 632 行样式外置为 `login-view.css`（941→308 行）；**`KeywordView` 三套手写分页未改**（改动会触及三个页签的 `v-model` 绑定，缺少 UI 回归手段，留作下次带 E2E 时处理） |
 | RISK-013 前端四件套 | P2 | ⚠️ 第一步 | `FilterBar` 已抽并被归档中心/操作日志复用；`useFilters`/`DataTable`/`useDownload` 未做（后两者的真实重复度低，优先级下调） |
 | RISK-005 分页契约 | P2 | ✅ 决策关闭 | 不批量改 19 个接口（回归风险 > 收益）：`pageSize` 上限统一 200、`/ai/messages` 例外 100 已写入规约第 6 章，`PageParams` 保留为参考实现 |
 | RISK-010 ECharts 升级 | P2 | ⏸ 暂不执行 | 6.x 属 breaking change，本项目无浏览器视觉回归手段（图表渲染正确性无法自动判定）；建议先补 E2E 截图比对再做 |
@@ -494,7 +494,7 @@
 | RISK-001 | `core/state.py`（接口 + 内存 + Redis + 降级）、`captcha_service` 迁移、启动自检、状态接口暴露 | `tests/test_state_store.py` 7 项 + `test_captcha.py` 9 项全通过 |
 | RISK-006 | `app/schemas/`、`responses` 声明（`/posts`、`/posts/recycle`）、`scripts/export_openapi.py` | `docs/openapi.json`（125 paths / 43 schemas）、`test_openapi_contract.py` 4 项 |
 | RISK-009 | `config/icons.ts`（50 图标白名单）+ `resolveIcon` + `main.ts` 去 `import *` | build 产物 `element` chunk 1090.17 → 960.72 kB |
-| RISK-007 | `CollectManagerDialog.vue` 抽出（适配器排期/立即采集/凭据健康） | `MonitorListView.vue` 909 → 646 行，type-check + build 通过 |
+| RISK-007 | `CollectManagerDialog.vue` 抽出（适配器排期/立即采集/凭据健康）+ `LoginView` 样式外置 | `MonitorListView.vue` 909 → 646 行、`LoginView.vue` 941 → 308 行（`login-view.css` 632 行）；产物含 `LoginView-*.css` 9.61 kB，样式未丢失 |
 | RISK-013 | `FilterBar.vue`（字段 schema → 输入/下拉/时间范围） | `ArchiveView`、`system/LogView` 各减 13~14 行模板 |
 | RISK-005 | 分页与契约约定写入规约第 6 章 | 规约 v1.36 |
 
