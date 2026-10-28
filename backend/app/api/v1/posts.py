@@ -13,6 +13,8 @@ from app.core.response import ok
 from app.core.response import page as page_payload
 from app.core.timeutil import parse_datetime
 from app.db.session import get_db
+from app.schemas import ApiEnvelope, PageData
+from app.schemas.post import PostListItem
 from app.services import audit, dispatch_service, post_service, report_service
 
 router = APIRouter(tags=["舆情监控"])
@@ -73,7 +75,16 @@ def filters_from_query(
     }
 
 
-@router.get("/posts", summary="舆情监控列表（支持游标分页）")
+#: 文档契约（v1.36）：只用于 OpenAPI，不参与序列化，见 `app/schemas/__init__.py` 的取舍说明
+_LIST_RESPONSE: dict[int | str, dict[str, Any]] = {
+    200: {
+        "model": ApiEnvelope[PageData[PostListItem]],
+        "description": "传 `cursor` 时 `data` 形如 `{cursor, hasMore, items}`；否则为分页结构",
+    }
+}
+
+
+@router.get("/posts", summary="舆情监控列表（支持游标分页）", responses=_LIST_RESPONSE)
 def list_posts(
     _: Annotated[CurrentUser, Depends(require_permission("monitor:list", "monitor:task"))],
     db: Annotated[Session, Depends(get_db)],
@@ -99,7 +110,11 @@ def list_posts(
     )
 
 
-@router.get("/posts/recycle", summary="回收站列表（软删除数据）")
+@router.get(
+    "/posts/recycle",
+    summary="回收站列表（软删除数据）",
+    responses={200: {"model": ApiEnvelope[PageData[PostListItem]]}},
+)
 def recycle_bin(
     _: Annotated[CurrentUser, Depends(require_permission("monitor:recycle", "post:delete"))],
     db: Annotated[Session, Depends(get_db)],

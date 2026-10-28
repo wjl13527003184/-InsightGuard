@@ -26,6 +26,33 @@ from app.db.session import check_database, engine
 logger = get_logger(__name__)
 
 
+def _check_state_store_backend() -> None:
+    """启动自检：多 worker 配进程内状态时给出明确告警（RISK-001）。
+
+    验证码「一次性」与频率限制都依赖共享状态。单进程部署下内存实现完全正确；
+    多 worker 时，A 进程发的验证码在 B 进程必然校验失败，配额也会按进程各算一份。
+    这里不强制失败（可能只是本地 `--reload`），但必须在日志里说清楚。
+    """
+    import os
+
+    from app.core import state
+
+    backend = state.backend_name()
+    workers_raw = os.getenv("WEB_CONCURRENCY") or os.getenv("UVICORN_WORKERS") or "1"
+    try:
+        workers = int(workers_raw)
+    except ValueError:
+        workers = 1
+    if backend == "memory" and workers > 1:
+        logger.warning(
+            "检测到多 worker 但共享状态为进程内存储：验证码将无法跨进程校验、频率限制按进程各算一份。"
+            "请配置 REDIS_URL 或退回单 worker。",
+            extra={"workers": workers, "state_backend": backend},
+        )
+    else:
+        logger.info("共享状态自检通过", extra={"workers": workers, "state_backend": backend})
+
+
 def _verify_schema() -> None:
     """启动自检：表缺失时给出可执行的修复提示，而不是静默失败。"""
     from app import models  # noqa: F401  确保模型已注册
@@ -60,6 +87,8 @@ async def lifespan(app: FastAPI):
         _verify_schema()
     else:
         logger.error("数据库连接失败，请检查 MySQL 是否启动及 .env 配置")
+
+    _check_state_store_backend()
 
     # 后台预热语义向量模型探测：避免首个请求因模型加载/探测而阻塞
     try:

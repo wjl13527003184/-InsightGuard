@@ -495,16 +495,28 @@ def purge_expired_logs(db: Session) -> int:
 
 
 def system_status(db: Session) -> dict[str, Any]:
+    from app.core import state
     from app.db.session import check_database
     from app.services import llm
 
     total_users = db.execute(
         select(func.count()).select_from(SysUser).where(SysUser.deleted_at.is_(None))
     ).scalar_one()
+    # 共享状态后端：memory 表示「只能单实例部署」（验证码/频率限制不跨进程）
+    backend = state.backend_name()
     return {
         "database": check_database(),
         "llm": llm.llm_status(),
         "userCount": int(total_users),
         "senseLevel": config_service.sense_level(db),
         "serverTime": now().strftime("%Y-%m-%d %H:%M:%S"),
+        "stateStore": {
+            "backend": backend,
+            "multiInstanceReady": backend != "memory",
+            "hint": (
+                "验证码与频率限制走 Redis，可多实例部署"
+                if backend != "memory"
+                else "进程内存储：仅支持单实例部署；扩容前请配置 REDIS_URL"
+            ),
+        },
     }

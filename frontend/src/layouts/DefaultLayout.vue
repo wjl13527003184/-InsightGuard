@@ -17,16 +17,16 @@
           <template v-for="item in visibleMenu" :key="item.code">
             <el-sub-menu v-if="item.children?.length" :index="item.code">
               <template #title>
-                <el-icon><component :is="item.icon" /></el-icon>
+                <el-icon><component :is="resolveIcon(item.icon)" /></el-icon>
                 <span>{{ item.title }}</span>
               </template>
               <el-menu-item v-for="child in item.children" :key="child.code" :index="child.path!">
-                <el-icon><component :is="child.icon" /></el-icon>
+                <el-icon><component :is="resolveIcon(child.icon)" /></el-icon>
                 <span>{{ child.title }}</span>
               </el-menu-item>
             </el-sub-menu>
             <el-menu-item v-else :index="item.path!">
-              <el-icon><component :is="item.icon" /></el-icon>
+              <el-icon><component :is="resolveIcon(item.icon)" /></el-icon>
               <template #title>{{ item.title }}</template>
             </el-menu-item>
           </template>
@@ -38,7 +38,7 @@
       <el-header class="layout-header">
         <div class="header-left">
           <el-icon class="header-action" @click="toggleMenu">
-            <component :is="appStore.collapsed ? 'Expand' : 'Fold'" />
+            <component :is="resolveIcon(appStore.collapsed ? 'Expand' : 'Fold')" />
           </el-icon>
           <span class="header-title">{{ currentTitle }}</span>
         </div>
@@ -76,7 +76,7 @@
           </el-popover>
 
           <el-icon class="header-action" @click="appStore.toggleTheme()">
-            <component :is="appStore.dark ? 'Sunny' : 'Moon'" />
+            <component :is="resolveIcon(appStore.dark ? 'Sunny' : 'Moon')" />
           </el-icon>
 
           <el-dropdown @command="onUserCommand">
@@ -116,7 +116,7 @@
         <template v-for="item in visibleMenu" :key="item.code">
           <el-sub-menu v-if="item.children?.length" :index="item.code">
             <template #title>
-              <el-icon><component :is="item.icon" /></el-icon>
+              <el-icon><component :is="resolveIcon(item.icon)" /></el-icon>
               <span>{{ item.title }}</span>
             </template>
             <el-menu-item v-for="child in item.children" :key="child.code" :index="child.path!">
@@ -136,6 +136,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { aiApi } from '@/api'
+import { resolveIcon } from '@/config/icons'
 import { MENU, MODULE_TITLES, type MenuItem } from '@/config/menu'
 import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'

@@ -13,25 +13,13 @@
     />
 
     <div class="yq-panel">
-      <div class="yq-panel-body yq-toolbar">
-        <el-select v-model="filters.dept" placeholder="责任部门" clearable style="width: 140px">
-          <el-option v-for="dept in DEPT_OPTIONS" :key="dept" :label="dept" :value="dept" />
-        </el-select>
-        <el-input v-model="filters.keyword" placeholder="标题 / 关键词" clearable style="width: 200px" @keyup.enter="reload">
-          <template #prefix><el-icon><Search /></el-icon></template>
-        </el-input>
-        <el-date-picker
-          v-model="dateRange"
-          type="datetimerange"
-          range-separator="至"
-          start-placeholder="开始时间"
-          end-placeholder="结束时间"
-          value-format="YYYY-MM-DD HH:mm:ss"
-          style="width: 340px"
-        />
-        <el-button type="primary" :icon="Search" @click="reload">查询</el-button>
-        <el-button :icon="RefreshLeft" @click="resetFilters">重置</el-button>
-      </div>
+      <FilterBar
+        v-model="filters"
+        v-model:date-range="dateRange"
+        :fields="filterFields"
+        @search="reload"
+        @reset="resetFilters"
+      />
     </div>
 
     <div class="yq-panel table-scroll">
@@ -88,9 +76,10 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 
 import { dispatchApi } from '@/api'
+import FilterBar, { type FilterField } from '@/components/FilterBar.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PagerBar from '@/components/PagerBar.vue'
 import PostDetailDrawer from '@/components/PostDetailDrawer.vue'
@@ -105,6 +94,11 @@ const { load: loadPlatforms, platformName } = usePlatformOptions()
 
 const dateRange = ref<[string, string] | null>(null)
 const filters = reactive({ dept: '', keyword: '' })
+
+const filterFields: FilterField[] = [
+  { key: 'dept', type: 'select', placeholder: '责任部门', options: DEPT_OPTIONS, width: '140px' },
+  { key: 'keyword', type: 'input', placeholder: '标题 / 关键词', width: '200px' },
+]
 
 const { detailVisible, currentPostId, openPost } = usePostDetail()
 

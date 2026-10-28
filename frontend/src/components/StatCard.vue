@@ -1,14 +1,14 @@
 <template>
   <div class="stat-card yq-panel">
     <div class="stat-icon" :style="{ background: `${color}1a`, color }">
-      <el-icon><component :is="icon" /></el-icon>
+      <el-icon><component :is="resolveIcon(icon)" /></el-icon>
     </div>
     <div class="stat-body">
       <div class="stat-label">{{ label }}</div>
       <div class="stat-value" :style="{ color }">{{ value }}</div>
       <div v-if="delta !== null && delta !== undefined" class="stat-delta">
         <el-icon :class="delta >= 0 ? 'up' : 'down'">
-          <component :is="delta >= 0 ? 'Top' : 'Bottom'" />
+          <component :is="resolveIcon(delta >= 0 ? 'Top' : 'Bottom')" />
         </el-icon>
         <span>较上期 {{ Math.abs(delta) }}%</span>
       </div>
@@ -18,6 +18,8 @@
 </template>
 
 <script setup lang="ts">
+import { resolveIcon } from '@/config/icons'
+
 withDefaults(
   defineProps<{
     label: string

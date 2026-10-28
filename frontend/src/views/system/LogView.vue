@@ -12,26 +12,13 @@
     </div>
 
     <div class="yq-panel">
-      <div class="yq-panel-body yq-toolbar">
-        <el-input v-model="filters.keyword" placeholder="操作人" clearable style="width: 150px" @keyup.enter="reload" />
-        <el-input v-model="filters.module" placeholder="模块，如 posts" clearable style="width: 150px" @keyup.enter="reload" />
-        <el-input v-model="filters.action" placeholder="动作，如 delete" clearable style="width: 150px" @keyup.enter="reload" />
-        <el-select v-model="filters.result" placeholder="结果" clearable style="width: 120px">
-          <el-option label="成功" :value="1" />
-          <el-option label="失败" :value="0" />
-        </el-select>
-        <el-date-picker
-          v-model="dateRange"
-          type="datetimerange"
-          range-separator="至"
-          start-placeholder="开始时间"
-          end-placeholder="结束时间"
-          value-format="YYYY-MM-DD HH:mm:ss"
-          style="width: 340px"
-        />
-        <el-button type="primary" :icon="Search" @click="reload">查询</el-button>
-        <el-button :icon="RefreshLeft" @click="resetFilters">重置</el-button>
-      </div>
+      <FilterBar
+        v-model="filters"
+        v-model:date-range="dateRange"
+        :fields="filterFields"
+        @search="reload"
+        @reset="resetFilters"
+      />
     </div>
 
     <div class="yq-panel table-scroll">
@@ -87,9 +74,10 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download, Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
+import { Download, Refresh } from '@element-plus/icons-vue'
 
 import { systemApi } from '@/api'
+import FilterBar, { type FilterField } from '@/components/FilterBar.vue'
 import PagerBar from '@/components/PagerBar.vue'
 import { usePagedList } from '@/composables/usePagedList'
 import { PAGE_SIZE_OPTIONS_LARGE } from '@/utils/constants'
@@ -103,6 +91,22 @@ const filters = reactive<{ keyword: string; module: string; action: string; resu
   result: '',
 })
 const dateRange = ref<[string, string] | null>(null)
+
+const filterFields: FilterField[] = [
+  { key: 'keyword', type: 'input', placeholder: '操作人', width: '150px' },
+  { key: 'module', type: 'input', placeholder: '模块，如 posts', width: '150px' },
+  { key: 'action', type: 'input', placeholder: '动作，如 delete', width: '150px' },
+  {
+    key: 'result',
+    type: 'select',
+    placeholder: '结果',
+    width: '120px',
+    options: [
+      { label: '成功', value: 1 },
+      { label: '失败', value: 0 },
+    ],
+  },
+]
 
 function buildFilters(): Record<string, unknown> {
   const params: Record<string, unknown> = {}

@@ -8,8 +8,8 @@
 - 获取接口按「IP」与「账号」两个维度做分钟级频率限制；
 - `CAPTCHA_ENABLED=false` 时接口返回 `enabled=false`，登录不校验，供测试与应急停用。
 
-存储为进程内字典（与 `auth_service` 的登录限流同一实现口径），单机部署足够；
-多实例部署时应替换为 Redis，否则 A 实例生成的验证码在 B 实例上必然校验失败。
+存储已从模块内字典迁到 `app.core.state`：默认仍是进程内，配置 `REDIS_URL`
+即切到 Redis，多实例部署时 A 实例生成的验证码可在 B 实例校验（RISK-001）。
 """
 
 from __future__ import annotations
@@ -18,11 +18,8 @@ import base64
 import hmac
 import io
 import random
-import threading
 import time
 import uuid
-from collections import defaultdict, deque
-from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -30,6 +27,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from app.core import errors as E
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.state import backend_name, get_store
 
 logger = get_logger(__name__)
 
@@ -51,16 +49,30 @@ _FONT_CANDIDATES = (
 )
 
 
-@dataclass
-class _CaptchaRecord:
-    code: str
-    expire_at: float
-    attempts: int = 0
+#: 存储键前缀（Redis 后端下用于按前缀统计）
+_KEY_PREFIX = "captcha:"
+
+#: 存储层在业务有效期之外多留的秒数：让「已过期」能被判定并返回 40006，
+#: 而不是因为键被删掉退化成「已失效」（40005）
+_GRACE_SECONDS = 60
 
 
-_store: dict[str, _CaptchaRecord] = {}
-_hits: dict[str, deque[float]] = defaultdict(deque)
-_lock = threading.Lock()
+def _key(captcha_id: str) -> str:
+    return f"{_KEY_PREFIX}{captcha_id}"
+
+
+def _encode(code: str, attempts: int, expire_at: float) -> str:
+    return f"{code}|{attempts}|{expire_at:.3f}"
+
+
+def _decode(raw: str) -> tuple[str, int, float]:
+    code, attempts, expire_at = raw.split("|", 2)
+    return code, int(attempts), float(expire_at)
+
+
+def _save(captcha_id: str, code: str, attempts: int, expire_at: float) -> None:
+    ttl = max(0.1, expire_at - time.time() + _GRACE_SECONDS)
+    get_store().set(_key(captcha_id), _encode(code, attempts, expire_at), ttl)
 
 
 # ---------------------------------------------------------------- 渲染
@@ -141,30 +153,9 @@ def render_png(code: str) -> str:
 
 
 def _check_rate(key: str, limit: int, message: str) -> None:
-    now_ts = time.time()
-    window = _hits[key]
-    threshold = now_ts - _WINDOW_SECONDS
-    while window and window[0] < threshold:
-        window.popleft()
-    if len(window) >= max(1, limit):
+    allowed, _ = get_store().window_hit(key, limit, _WINDOW_SECONDS)
+    if not allowed:
         raise E.too_many_requests(message)
-    window.append(now_ts)
-
-
-def _purge_locked(now_ts: float) -> None:
-    for key in [key for key, record in _store.items() if record.expire_at <= now_ts]:
-        _store.pop(key, None)
-    overflow = len(_store) - _MAX_STORE
-    if overflow > 0:
-        oldest = sorted(_store.items(), key=lambda item: item[1].expire_at)[:overflow]
-        for key, _ in oldest:
-            _store.pop(key, None)
-
-
-def _purge_hits(now_ts: float) -> None:
-    threshold = now_ts - _WINDOW_SECONDS
-    for key in [key for key, window in _hits.items() if not window or window[-1] < threshold]:
-        _hits.pop(key, None)
 
 
 # ---------------------------------------------------------------- 对外能力
@@ -179,8 +170,6 @@ def create(ip: str, username: str | None = None) -> dict:
         return {"enabled": False, "captchaId": "", "image": "", "expiresIn": 0, "maxAttempts": 0}
 
     now_ts = time.time()
-    with _lock:
-        _purge_hits(now_ts)
     _check_rate(f"captcha:ip:{ip}", settings.CAPTCHA_IP_LIMIT_PER_MINUTE, "验证码获取过于频繁，请稍后再试")
     account = (username or "").strip().lower()
     if account:
@@ -194,9 +183,7 @@ def create(ip: str, username: str | None = None) -> dict:
     captcha_id = uuid.uuid4().hex
     ttl = max(30, settings.CAPTCHA_TTL_SECONDS)
     image = render_png(code)
-    with _lock:
-        _purge_locked(now_ts)
-        _store[captcha_id] = _CaptchaRecord(code=code, expire_at=now_ts + ttl)
+    _save(captcha_id, code, 0, now_ts + ttl)
 
     logger.info("验证码已生成", extra={"ip": ip, "username": account or "-", "ttl": ttl})
     return {
@@ -224,53 +211,53 @@ def verify(
     if not cid or not submitted:
         raise E.captcha_required()
 
-    now_ts = time.time()
-    with _lock:
-        record = _store.get(cid)
-        if record is None:
-            raise E.captcha_invalid("验证码已失效，请重新获取")
-        if record.expire_at <= now_ts:
-            _store.pop(cid, None)
-            raise E.captcha_expired()
-        if not (submitted.isascii() and hmac.compare_digest(record.code, submitted)):
-            record.attempts += 1
-            remaining = max(0, settings.CAPTCHA_MAX_VERIFY_ATTEMPTS - record.attempts)
-            if remaining <= 0:
-                _store.pop(cid, None)
-                raise E.captcha_invalid("验证码错误次数过多，已失效，请重新获取")
-            raise E.captcha_invalid(f"验证码错误，请重新输入（还可尝试 {remaining} 次）")
-        # 一次性使用：校验通过即作废，同一 captchaId 无法重放
-        _store.pop(cid, None)
+    raw = get_store().get(_key(cid))
+    if raw is None:
+        raise E.captcha_invalid("验证码已失效，请重新获取")
+    stored_code, attempts, expire_at = _decode(raw)
+    if expire_at <= time.time():
+        get_store().pop(_key(cid))
+        raise E.captcha_expired()
+    if not (submitted.isascii() and hmac.compare_digest(stored_code, submitted)):
+        attempts += 1
+        remaining = max(0, settings.CAPTCHA_MAX_VERIFY_ATTEMPTS - attempts)
+        if remaining <= 0:
+            get_store().pop(_key(cid))
+            raise E.captcha_invalid("验证码错误次数过多，已失效，请重新获取")
+        _save(cid, stored_code, attempts, expire_at)
+        raise E.captcha_invalid(f"验证码错误，请重新输入（还可尝试 {remaining} 次）")
+    # 一次性使用：校验通过即作废，同一 captchaId 无法重放（pop 为原子操作）
+    get_store().pop(_key(cid))
 
     logger.info("验证码校验通过", extra={"ip": ip, "username": (username or "-")})
 
 
 def reset() -> None:
-    """清空内存中的验证码与频率窗口（供自动化测试与排障使用）。"""
-    with _lock:
-        _store.clear()
-        _hits.clear()
+    """清空验证码与频率窗口（供自动化测试与排障使用）。"""
+    get_store().clear()
 
 
 def peek_code(captcha_id: str) -> str | None:
     """读取某验证码的答案；仅供自动化测试断言，不得接入任何 HTTP 接口。"""
-    with _lock:
-        record = _store.get(captcha_id)
-        return record.code if record else None
+    raw = get_store().get(_key(captcha_id))
+    return _decode(raw)[0] if raw else None
 
 
 def expire(captcha_id: str) -> bool:
     """把某验证码强制置为已过期；仅供自动化测试覆盖过期分支。"""
-    with _lock:
-        record = _store.get(captcha_id)
-        if record is None:
-            return False
-        record.expire_at = time.time() - 1
-        return True
+    raw = get_store().get(_key(captcha_id))
+    if raw is None:
+        return False
+    code, attempts, _ = _decode(raw)
+    _save(captcha_id, code, attempts, time.time() - 1)
+    return True
 
 
 def stats() -> dict:
     """运行时统计（未发放答案），供排障与健康检查观察。"""
-    with _lock:
-        alive = sum(1 for record in _store.values() if record.expire_at > time.time())
-        return {"pending": alive, "capacity": _MAX_STORE, "enabled": settings.CAPTCHA_ENABLED}
+    return {
+        "pending": get_store().count_prefix(_KEY_PREFIX),
+        "capacity": _MAX_STORE,
+        "enabled": settings.CAPTCHA_ENABLED,
+        "backend": backend_name(),
+    }
