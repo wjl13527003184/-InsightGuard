@@ -28,8 +28,8 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.services.adapters.metrics import RunMetrics
 from app.services.adapters.rate_limit import (
-    BLOCKED,
     BLOCK_MARKERS,
+    BLOCKED,
     OK,
     RETRY,
     Cooldown,

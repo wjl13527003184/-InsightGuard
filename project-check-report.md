@@ -400,6 +400,39 @@
 
 ---
 
+## 八、修复记录
+
+### 批次 1（P0 + 顺带）—— 已完成，2026-10-28
+
+| 条目 | 结论 | 关键改动 |
+|---|---|---|
+| ERR-001 测试直连业务库 | ✅ resolved | `tests/conftest.py` 在导入 `app.main` **之前**把 `settings.DB_NAME` 切到 `<DB_NAME>_test`（`TEST_DB_NAME` 可覆盖），并硬校验「库名含 test 且不等于业务库」；会话夹具复用 `scripts/init_db.py` 新增的 `init_schema_and_seed(drop=True)`，测试库种子与生产同源 |
+| ERR-002 采集同步阻塞 | ✅ resolved | `POST /collect/adapters/{code}/run` 改为「校验 + 登记 `collect_task(queued)` + 投递采集串行池」，立即返回 `{started, async, taskId, status}`；抓取仍走 `run_adapter_task`（保留 `last_run_at`/`last_status` 回写）；前端改轮询 `GET /collect/tasks/{id}`（2s 间隔，上限 10 分钟） |
+| ERR-003 ruff 4 项 | ✅ resolved | `ruff check . --fix`，当前 `All checks passed` |
+
+**附带修正**（修复过程中发现，非报告原条目）：
+
+- `test_cookie_export_masks_by_default` 隐式依赖业务库已存在 baidu Cookie —— 正是 ERR-001 的病灶，改为自建 Cookie + `finally` 清理。
+- 适配器任务收尾会覆盖入库阶段写入的 `partial` 状态 —— 新增 `_finalize_run_task()`，只补 `finished_at`，不覆盖 `success/partial/skipped`。
+- `collect_task` 增补 `skipped` 终态与 `fetched` / `cookieExpired` / `metrics` 字段（供前端轮询展示）。
+
+**验证**（实测）：
+
+| 检查 | 命令 | 结果 |
+|---|---|---|
+| 静态检查 | `python -m ruff check .` | All checks passed（0 项） |
+| 语法编译 | `python -m compileall -q app tests scripts` | exit 0 |
+| 前端类型 | `npm run type-check` | exit 0 |
+| 后端全量测试 | `python -m pytest -q` | **284 passed / 1 skipped**，运行于 `yuqingfenxi_test`（40 张表），业务库零写入 |
+
+**残余事项**（本批未做，已在路线图中）：
+
+1. 测试仍会把报表文件写入 `backend/storage/`（已 gitignore 的运行时目录）；存储路径尚未参数化，建议后续加 `STORAGE_DIR` 配置并在测试期指向 `tmp_path`。
+2. 跑测试的前置条件变成「MySQL 可连接」——测试库自动创建，但服务端仍需可用；CI 需准备 MySQL 服务。
+3. `conftest` 首次运行会 drop/create 测试库全部表（约 3 秒），如需并行跑测试需改用 `<DB>_test_<worker>` 分库。
+
+---
+
 ## 附录
 
 ### 附录 A：健康度修正说明
@@ -431,7 +464,8 @@
 | `python -m pip check`（backend） | 1 | 全局环境 `transformers` 冲突，非项目缺陷 |
 | `npm run type-check`（frontend） | 0 | 0 错误 |
 | `npm audit --audit-level=high`（frontend） | 0 | 无 high/critical；1 moderate（echarts XSS） |
-| `python -m pytest -q`（backend） | **未执行** | 会写入业务库，见 ERR-001 |
+| `python -m pytest -q`（backend，初检） | **未执行** | 当时用例直连业务库（ERR-001），已修复 |
+| `python -m pytest -q`（backend，修复后） | 0 | 284 passed / 1 skipped，运行于独立测试库 |
 
 ### 附录 D：建议的验收方式（修复后如何确认）
 

@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 from app.services.adapters.rate_limit import (  # noqa: F401
-    BLOCKED,
     BLOCK_MARKERS,
+    BLOCKED,
     FATAL,
     OK,
     RETRY,

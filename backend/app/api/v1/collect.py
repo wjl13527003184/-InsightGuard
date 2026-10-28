@@ -299,16 +299,17 @@ def export_cookies(
     return ok({"content": content, "includeValues": includeValues})
 
 
-@router.post("/collect/adapters/{code}/run", summary="触发一次采集适配器抓取并入库")
+@router.post("/collect/adapters/{code}/run", summary="触发一次采集适配器抓取并入库（异步）")
 def run_adapter(
     code: str,
     request: Request,
     user: Annotated[CurrentUser, Depends(require_permission("collect:import"))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict:
-    # 走带状态回写的入口：手动触发与调度器共用一套 last_run_at / last_status 语义，
-    # 否则「上次运行」永远停留在旧值。
-    result = collect_service.run_adapter_task(code)
+    # v1.33：只登记任务 + 投递线程池，立即返回 taskId（NFR-004 请求不阻塞）。
+    # 抓取仍走 run_adapter_task：手动触发与调度器共用一套 last_run_at / last_status 语义，
+    # 否则「上次运行」永远停留在旧值。前端轮询 GET /collect/tasks/{id} 取结果。
+    result = collect_service.create_adapter_run_task(db, code, operator_id=user.id)
     audit.record(
         db, module="collect", action="adapter:run", user=user, target_type="collect_adapter",
         target_id=code, after=result, request=request,

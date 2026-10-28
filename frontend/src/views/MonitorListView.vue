@@ -552,32 +552,53 @@ async function toggleAdapter(row: Record<string, any>, enabled: boolean) {
   ElMessage.success(enabled ? `已开启「${row.name}」定时自动采集（${formatCron(row.cronExpr)}）` : `已停用「${row.name}」定时自动采集`)
 }
 
+/** 采集是后台任务：轮询到终态（queued / running 之外都算终态） */
+async function pollAdapterTask(taskId: number, timeoutMs = 10 * 60 * 1000) {
+  const deadline = Date.now() + timeoutMs
+  let task: Record<string, any> = {}
+  while (true) {
+    task = await collectApi.getTask(taskId)
+    if (!['queued', 'running'].includes(String(task.status))) return task
+    if (Date.now() >= deadline) return task
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+  }
+}
+
 async function runAdapterNow(row: Record<string, any>) {
   runningCode.value = row.code
   try {
-    const result = await collectApi.runAdapter(row.code)
-    if (result.started) {
-      const ingested = Number(result.ingested ?? 0)
-      const unmatched = Number(result.unmatched ?? 0)
-      if (result.cookieExpired) {
-        ElMessage.error(
-          `「${row.name}」登录凭据已失效，请在 backend/.env 更新 WEIBO_COOKIE 后重试`
-        )
-      } else if (ingested > 0) {
-        ElMessage.success(
-          `「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，入库 ${ingested} 条` +
-          (result.alerts ? `，触发预警 ${result.alerts} 条` : '')
-        )
-      } else {
-        ElMessage.warning(
-          `「${row.name}」采集完成：抓取 ${result.fetched ?? 0} 条，均未命中「主体词+负面词」，本次入库 0 条` +
-          (unmatched ? `（过滤 ${unmatched} 条）` : '')
-        )
-      }
-    } else {
-      ElMessage.warning(result.message || '该适配器未实现真实抓取')
+    const started = await collectApi.runAdapter(row.code)
+    if (!started.started) {
+      ElMessage.warning(started.message || '该适配器未实现真实抓取')
+      await openCollectManager()
+      return
     }
-    const metrics = result.metrics as Record<string, any> | undefined
+    ElMessage.info(`「${row.name}」采集已提交，正在后台执行…`)
+    const task = await pollAdapterTask(Number(started.taskId))
+    const status = String(task.status)
+    const fetched = Number(task.fetched ?? 0)
+    const ingested = Number(task.success ?? 0)
+    const unmatched = Number(task.unmatched ?? 0)
+    if (task.cookieExpired) {
+      ElMessage.error(`「${row.name}」登录凭据已失效，请在「采集凭据」中更新对应 Cookie 后重试`)
+    } else if (status === 'failed') {
+      ElMessage.error(`「${row.name}」采集失败：${task.errorMsg || '请到采集任务列表查看详情'}`)
+    } else if (status === 'queued' || status === 'running') {
+      ElMessage.warning(`「${row.name}」仍在后台执行，可到采集任务列表查看进度`)
+    } else if (status === 'skipped') {
+      ElMessage.warning(`「${row.name}」本轮已跳过：${task.errorMsg || '条件不满足'}`)
+    } else if (ingested > 0) {
+      ElMessage.success(
+        `「${row.name}」采集完成：抓取 ${fetched} 条，入库 ${ingested} 条` +
+        (task.alerts ? `，触发预警 ${task.alerts} 条` : '')
+      )
+    } else {
+      ElMessage.warning(
+        `「${row.name}」采集完成：抓取 ${fetched} 条，均未命中「主体词+负面词」，本次入库 0 条` +
+        (unmatched ? `（过滤 ${unmatched} 条）` : '')
+      )
+    }
+    const metrics = task.metrics as Record<string, any> | undefined
     if (Number(metrics?.blocked ?? 0) > 0) {
       ElMessage.warning(`「${row.name}」命中风控已熔断本轮，请降低频率或更新 Cookie 后重试`)
     }

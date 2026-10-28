@@ -597,16 +597,15 @@ def verify_password_login(db) -> None:
         logger.warning("已重置 admin 密码为配置中的演示值，请登录后立即修改")
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="初始化舆情分析平台数据库")
-    parser.add_argument("--drop", action="store_true", help="先删除全部表再重建（危险）")
-    parser.add_argument("--with-demo", type=int, default=0, help="额外生成 N 条演示舆情数据")
-    args = parser.parse_args()
+def init_schema_and_seed(drop: bool = False) -> None:
+    """建库 + 建表 + 写入全部种子数据（幂等）。
 
-    setup_logging("INFO")
-    validate_runtime_config()
+    抽成独立函数供两处复用：`main()`（运维手工执行）与 `tests/conftest.py`
+    （测试库准备）。测试直接复用生产同款初始化逻辑，避免测试库的
+    权限树/角色/关键词与真实种子逐渐漂移。
+    """
     create_database()
-    create_tables(drop=args.drop)
+    create_tables(drop=drop)
 
     with SessionLocal() as db:
         code_to_id = seed_permissions(db)
@@ -629,6 +628,17 @@ def main() -> None:
                 "default_password": DEFAULT_PASSWORD,
             },
         )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="初始化舆情分析平台数据库")
+    parser.add_argument("--drop", action="store_true", help="先删除全部表再重建（危险）")
+    parser.add_argument("--with-demo", type=int, default=0, help="额外生成 N 条演示舆情数据")
+    args = parser.parse_args()
+
+    setup_logging("INFO")
+    validate_runtime_config()
+    init_schema_and_seed(drop=args.drop)
 
     if args.with_demo > 0:
         try:

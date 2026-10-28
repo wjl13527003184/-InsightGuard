@@ -138,11 +138,26 @@ def test_cookie_crud_hides_value_and_cleans_up(client, admin_token) -> None:
 
 
 def test_cookie_export_masks_by_default(client, admin_token) -> None:
-    body = client.get(
-        f"{API}/collect/cookies/export", headers=auth(admin_token), params={"platform": "baidu"}
+    """导出默认掩码。
+
+    用例自建一条 Cookie 并在 finally 清理：此前直接断言"导出里必然有 ****"，
+    隐含依赖业务库里已存在 baidu Cookie，换到独立测试库即失败（TEST-001）。
+    """
+    headers = auth(admin_token)
+    created = client.post(
+        f"{API}/collect/cookies",
+        headers=headers,
+        json={"platformCode": "baidu", "name": "__pytest_export", "value": "secret-export-1"},
     ).json()["data"]
-    assert "****" in body["content"]
-    assert body["includeValues"] is False
+    try:
+        body = client.get(
+            f"{API}/collect/cookies/export", headers=headers, params={"platform": "baidu"}
+        ).json()["data"]
+        assert "****" in body["content"]
+        assert body["includeValues"] is False
+        assert "secret-export-1" not in body["content"]
+    finally:
+        client.delete(f"{API}/collect/cookies/{created['id']}", headers=headers)
 
 
 def test_cookie_import_rejects_unparsable_text(client, admin_token) -> None:

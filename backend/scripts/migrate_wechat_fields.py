@@ -22,11 +22,11 @@ bootstrap(with_stderr=True)
 
 from sqlalchemy import inspect, text  # noqa: E402
 
+import app.models  # noqa: E402,F401  导入以注册元数据
 from app.core.config import settings  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import engine  # noqa: E402
-import app.models  # noqa: E402,F401  导入以注册元数据
 
 DDL_CONTENT_TYPE = (
     "ALTER TABLE yuqing_post ADD COLUMN content_type VARCHAR(16) NOT NULL "

@@ -217,20 +217,110 @@ def due_adapter_codes() -> list[str]:
         return [row.code for row in rows if _adapter_is_due(row)]
 
 
-def run_adapter_task(code: str) -> dict[str, Any]:
-    """调度器线程池中执行一次适配器采集，并回写 last_run_at / last_status。"""
+def create_adapter_run_task(db: Session, code: str, *, operator_id: int | None = None) -> dict[str, Any]:
+    """手动触发采集：只登记任务并投递到采集线程池，立即返回（NFR-004）。
+
+    v1.33 修复：此前接口在请求内同步跑完「抓取 + 详情补全 + LLM 复核 + 入库」，
+    单次请求可达数十秒；反代默认 30~60s 超时后前端显示失败，而后台仍在写库
+    （假失败真入库），并长期占用 worker。
+
+    现在只做「校验 + 建任务 + 投递」，抓取由 `run_adapter_task` 在采集专用
+    串行池中执行，前端用 `GET /collect/tasks/{id}` 轮询进度。
+    """
+    if _ADAPTERS.get(code) is None:
+        return {
+            "code": code,
+            "started": False,
+            "message": "该适配器尚未实现真实抓取，仅登记占位",
+        }
+    row = get_adapter_row(db, code)
+    if row is None:
+        return {"code": code, "started": False, "message": "适配器不存在"}
+    if row.last_status == "running" and row.last_run_at and \
+            (now() - row.last_run_at).total_seconds() < RUNNING_TIMEOUT_MINUTES * 60:
+        return {"code": code, "started": False, "message": "上一次运行尚未结束，跳过"}
+
+    task = CollectTask(
+        type="adapter",
+        total=0,
+        status="queued",
+        operator_id=operator_id,
+        param_json={"code": code},
+        started_at=now(),
+    )
+    db.add(task)
+    db.flush()
+    task_id = task.id
+    db.commit()  # 后台线程使用独立会话，需先可见
+
+    from app.tasks import executor
+
+    executor.submit_collect(run_adapter_task, code, task_id=task_id)
+    return {
+        "code": code,
+        "started": True,
+        "async": True,
+        "taskId": task_id,
+        "status": "queued",
+        "message": "采集任务已提交，正在后台执行",
+    }
+
+
+def _update_run_task(task_id: int | None, **fields: Any) -> None:
+    """更新手动触发任务的状态（task_id 为空表示调度器触发，无需回写）。"""
+    if task_id is None:
+        return
+    try:
+        with session_scope() as db:
+            task = db.get(CollectTask, task_id)
+            if task is None:
+                return
+            for key, value in fields.items():
+                setattr(task, key, value)
+            db.commit()
+    except Exception:  # noqa: BLE001 - 状态回写失败不能影响采集本身
+        logger.exception("采集任务状态回写失败", extra={"taskId": task_id})
+
+
+def _finalize_run_task(task_id: int | None) -> None:
+    """收尾：只补 finished_at，不覆盖入库阶段已写好的 success/partial/skipped。"""
+    if task_id is None:
+        return
+    try:
+        with session_scope() as db:
+            task = db.get(CollectTask, task_id)
+            if task is None:
+                return
+            if task.status in {"queued", "running"}:
+                task.status = "success"
+            task.finished_at = task.finished_at or now()
+            db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("采集任务收尾失败", extra={"taskId": task_id})
+
+
+def run_adapter_task(code: str, *, task_id: int | None = None) -> dict[str, Any]:
+    """采集线程池中执行一次适配器采集，并回写 last_run_at / last_status。
+
+    `task_id`：手动触发时预先登记的 `collect_task` 行；调度器触发时为 None。
+    """
     with session_scope() as db:
         row = get_adapter_row(db, code)
         if row is None:
+            _update_run_task(task_id, status="failed", error_msg="适配器不存在", finished_at=now())
             return {"code": code, "started": False, "message": "适配器不存在"}
         if row.last_status == "running" and row.last_run_at and \
                 (now() - row.last_run_at).total_seconds() < RUNNING_TIMEOUT_MINUTES * 60:
+            _update_run_task(
+                task_id, status="skipped", error_msg="上一次运行尚未结束，跳过", finished_at=now()
+            )
             return {"code": code, "started": False, "message": "上一次运行尚未结束，跳过"}
         row.last_run_at = now()
         row.last_status = "running"
         db.commit()
+    _update_run_task(task_id, status="running", started_at=now())
     try:
-        result = submit_adapter_fetch(code)
+        result = submit_adapter_fetch(code, task_id=task_id)
         if result.get("cookieExpired"):
             # 凭据失效属可修复的配置问题：标 failed 让前端红标提示更新 Cookie，
             # 否则会显示「success 但 0 条」，把可诊断问题伪装成正常空结果。
@@ -246,12 +336,22 @@ def run_adapter_task(code: str) -> dict[str, Any]:
             if row is not None:
                 row.last_status = "failed"
                 db.commit()
+        _update_run_task(task_id, status="failed", error_msg=str(exc)[:500], finished_at=now())
         return {"code": code, "started": False, "message": str(exc)[:200]}
     with session_scope() as db:
         row = get_adapter_row(db, code)
         if row is not None:
             row.last_status = status
             db.commit()
+    if result.get("cookieExpired"):
+        _update_run_task(
+            task_id,
+            status="failed",
+            error_msg="登录凭据已失效，请在采集凭据中更新 Cookie 后重试",
+            finished_at=now(),
+        )
+    else:
+        _finalize_run_task(task_id)
     return result
 
 
@@ -508,10 +608,22 @@ def _persist_adapter_accounts(adapter, adapter_code: str) -> int:
         return 0
 
 
-def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-    """触发一次采集适配器抓取并入库（真实抓取见 app.services.adapters）。"""
+def submit_adapter_fetch(
+    adapter_code: str,
+    params: dict[str, Any] | None = None,
+    *,
+    task_id: int | None = None,
+) -> dict[str, Any]:
+    """触发一次采集适配器抓取并入库（真实抓取见 app.services.adapters）。
+
+    `task_id`：手动触发时复用它预先登记的 `collect_task` 行，避免一次手动采集
+    在任务列表里出现「queued 空行 + running 实况行」两条记录。
+    """
     adapter = _ADAPTERS.get(adapter_code)
     if adapter is None:
+        _update_run_task(
+            task_id, status="skipped", error_msg="该适配器尚未实现真实抓取", finished_at=now()
+        )
         return {
             "code": adapter_code,
             "started": False,
@@ -578,12 +690,20 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
                 "skippedStale": skipped_stale,
             },
         )
+    skip_total = skipped_no_time + skipped_stale + skipped_irrelevant
     if not posts:
         _save_adapter_metrics(adapter_code, snapshot)
+        _update_run_task(
+            task_id,
+            total=fetched_raw,
+            status="failed" if cookie_expired else "success",
+            error_msg="登录凭据已失效，请在采集凭据中更新 Cookie 后重试" if cookie_expired else None,
+            finished_at=now(),
+        )
         return {
             "code": adapter_code,
             "started": True,
-            "fetched": 0,
+            "fetched": fetched_raw,
             "accounts": accounts_saved,
             "skippedNoTime": skipped_no_time,
             "skippedStale": skipped_stale,
@@ -594,10 +714,17 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         }
 
     with session_scope() as db:
-        task = CollectTask(type="adapter", total=len(posts), status="running", started_at=now())
-        db.add(task)
+        task = None
+        if task_id is not None:
+            task = db.get(CollectTask, task_id)
+        if task is None:
+            task = CollectTask(type="adapter", total=len(posts), status="running", started_at=now())
+            db.add(task)
+        task.total = len(posts)
+        task.status = "running"
+        task.started_at = task.started_at or now()
         db.flush()
-        task_id = task.id
+        run_task_id = task.id
         matcher = get_matcher(db)
         stats = ingest_batch(db, posts, matcher=matcher, task=task)
         task.success = stats.inserted
@@ -605,6 +732,16 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
         task.processed = task.total
         task.status = "success" if not stats.failed else "partial"
         task.finished_at = now()
+        task.ext_json = {
+            **(task.ext_json or {}),
+            "fetched": fetched_raw,
+            "duplicated": stats.duplicated,
+            "alerts": stats.alerts,
+            "skipped": skip_total,
+            "enriched": enriched,
+            "cookieExpired": cookie_expired,
+            "metrics": snapshot,
+        }
     snapshot.update({
         "fetched": fetched_raw,
         "ingested": stats.inserted,
@@ -617,8 +754,8 @@ def submit_adapter_fetch(adapter_code: str, params: dict[str, Any] | None = None
     return {
         "code": adapter_code,
         "started": True,
-        "taskId": task_id,
-        "fetched": len(posts),
+        "taskId": run_task_id,
+        "fetched": fetched_raw,
         "accounts": accounts_saved,
         "ingested": stats.inserted,
         "unmatched": stats.unmatched,
@@ -850,6 +987,9 @@ def task_to_dict(task: CollectTask) -> dict[str, Any]:
         "duplicated": int(ext.get("duplicated", 0)),
         "skipped": int(ext.get("skipped", 0)),
         "alerts": int(ext.get("alerts", 0)),
+        "fetched": int(ext.get("fetched", task.total or 0)),
+        "cookieExpired": bool(ext.get("cookieExpired", False)),
+        "metrics": ext.get("metrics") or {},
         "processed": task.processed,
         "progress": progress,
         "status": task.status,

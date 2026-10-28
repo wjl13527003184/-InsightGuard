@@ -1,7 +1,21 @@
-"""pytest 公共夹具（NFR-017）。"""
+"""pytest 公共夹具（NFR-017）。
+
+**测试库隔离**（v1.33）：用例只跑在独立测试库上，绝不写入业务库。
+
+此前 `conftest` 直接复用业务库，跑一次测试就在演示库里写入报表任务/报表文件/舆情，
+既让断言依赖历史数据，也使测试无法进 CI（审计报告 TEST-001）。
+
+隔离方式：
+1. 在导入 `app.main` **之前**把 `settings.DB_NAME` 切到 `<业务库名>_test`
+   （可用环境变量 `TEST_DB_NAME` 覆盖）；`app.db.session` 的引擎因此建在测试库上。
+2. 会话开始时复用 `scripts/init_db.py` 的初始化逻辑建库、建表、写种子——
+   测试库的权限树/角色/关键词与真实种子同源，不会漂移。
+3. 任何情况下只允许操作「库名含 test 且不等于业务库」的数据库，否则直接中止。
+"""
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -18,21 +32,42 @@ try:  # Windows 控制台编码兜底
 except (AttributeError, ValueError):  # pragma: no cover
     pass
 
+from app.core.config import settings  # noqa: E402  仅读配置，不创建引擎
+
+#: 业务库名（.env 中的 DB_NAME），仅用于校验，测试全程不会连接它
+BUSINESS_DB_NAME = (settings.DB_NAME or "").strip()
+#: 测试库名：默认在业务库名后加 `_test`，可用环境变量覆盖
+TEST_DB_NAME = (os.getenv("TEST_DB_NAME") or f"{BUSINESS_DB_NAME}_test").strip()
+
+if "test" not in TEST_DB_NAME.lower() or TEST_DB_NAME == BUSINESS_DB_NAME:
+    raise RuntimeError(
+        f"测试库名不安全（TEST_DB_NAME={TEST_DB_NAME!r}）：必须含 'test' 且不同于业务库 "
+        f"{BUSINESS_DB_NAME!r}。用例会在该库上 drop/create 全部表。"
+    )
+
+# 必须在导入 app.main 之前切换：导入时才会用 settings.database_url 创建引擎
+settings.DB_NAME = TEST_DB_NAME
+
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app.core.config import settings  # noqa: E402
-from app.main import app  # noqa: E402
+from app.main import app  # noqa: E402  引擎此时指向测试库
 
 # 与 scripts/init_db.py 共用同一处配置定义，避免口令在源码中多处重复
 DEFAULT_PASSWORD = settings.DEMO_SEED_PASSWORD
 
-# 用例直接跑在 app 配置的库上（未启用独立测试库），会真实写入报表任务与报表文件。
-# 这里显式提示，避免把「跑一遍测试」误当成零副作用操作（见审计报告 TEST-001）。
-if "test" not in (settings.DB_NAME or "").lower():  # pragma: no cover - 仅提示，不参与断言
-    print(
-        f"[pytest] 注意：当前连接业务库 {settings.DB_NAME!r}，用例会写入真实数据"
-        "（报表任务、报表文件、舆情记录等）"
-    )
+
+@pytest.fixture(scope="session", autouse=True)
+def _prepare_test_database() -> Any:
+    """建库 + 建表 + 写种子（仅测试库）；复用生产初始化脚本，避免种子漂移。"""
+    scripts_dir = BACKEND_DIR / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+
+    import init_db  # noqa: PLC0415 - 必须在 settings.DB_NAME 切换之后导入
+
+    print(f"[pytest] 使用独立测试库 {settings.DB_NAME!r}（业务库 {BUSINESS_DB_NAME!r} 不受影响）")
+    init_db.init_schema_and_seed(drop=True)
+    yield
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -49,7 +84,7 @@ def _captcha_disabled() -> Any:
 
 
 @pytest.fixture(scope="session")
-def client() -> TestClient:
+def client(_prepare_test_database: Any) -> TestClient:
     return TestClient(app)
 
 
