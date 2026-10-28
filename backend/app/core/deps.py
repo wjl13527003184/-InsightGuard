@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import dataclass, field
 from typing import Annotated, Callable
 
@@ -24,6 +26,21 @@ bearer_scheme = HTTPBearer(auto_error=False, description="Bearer <access_token>"
 
 SUPER_ROLE_CODE = "super_admin"
 
+#: 权限码缓存 TTL（秒）。每个请求原先都要查「用户 + 角色 + 权限（三表 join）」，
+#: 缓存后固定开销降为一次内存读取；角色/权限变更时显式失效（见 system_service）。
+PERMISSION_CACHE_TTL_SECONDS = 60
+_PERMISSION_CACHE: dict[int, tuple[float, frozenset[str]]] = {}
+_PERMISSION_CACHE_LOCK = threading.Lock()
+
+
+def invalidate_permission_cache(user_id: int | None = None) -> None:
+    """失效权限缓存：传 `user_id` 只清该用户，不传则全清。"""
+    with _PERMISSION_CACHE_LOCK:
+        if user_id is None:
+            _PERMISSION_CACHE.clear()
+        else:
+            _PERMISSION_CACHE.pop(user_id, None)
+
 
 @dataclass
 class CurrentUser:
@@ -42,17 +59,35 @@ class CurrentUser:
         return self.is_super or code in self.permissions
 
 
+#: 超级管理员共用一份「全量权限码」缓存的哨兵键（user_id 从 1 开始，不会冲突）
+_SUPER_CACHE_KEY = 0
+
+
 def _load_permission_codes(db: Session, user_id: int, roles: list[str]) -> set[str]:
-    if SUPER_ROLE_CODE in roles:
-        rows = db.execute(select(SysPermission.code).where(SysPermission.deleted_at.is_(None))).scalars().all()
-        return set(rows)
-    stmt = (
-        select(SysPermission.code)
-        .join(sys_role_permission, sys_role_permission.c.permission_id == SysPermission.id)
-        .join(sys_user_role, sys_user_role.c.role_id == sys_role_permission.c.role_id)
-        .where(sys_user_role.c.user_id == user_id, SysPermission.deleted_at.is_(None))
-    )
-    return set(db.execute(stmt).scalars().all())
+    # 超管仍需返回全量权限码（`/auth/me` 的接口契约），但所有超管共用一份缓存，
+    # 不再每请求把整张权限表捞一遍。
+    is_super = SUPER_ROLE_CODE in roles
+    cache_key = _SUPER_CACHE_KEY if is_super else user_id
+
+    now_ts = time.monotonic()
+    with _PERMISSION_CACHE_LOCK:
+        cached = _PERMISSION_CACHE.get(cache_key)
+    if cached is not None and now_ts - cached[0] < PERMISSION_CACHE_TTL_SECONDS:
+        return set(cached[1])
+
+    if is_super:
+        stmt = select(SysPermission.code).where(SysPermission.deleted_at.is_(None))
+    else:
+        stmt = (
+            select(SysPermission.code)
+            .join(sys_role_permission, sys_role_permission.c.permission_id == SysPermission.id)
+            .join(sys_user_role, sys_user_role.c.role_id == sys_role_permission.c.role_id)
+            .where(sys_user_role.c.user_id == user_id, SysPermission.deleted_at.is_(None))
+        )
+    codes = set(db.execute(stmt).scalars().all())
+    with _PERMISSION_CACHE_LOCK:
+        _PERMISSION_CACHE[cache_key] = (now_ts, frozenset(codes))
+    return codes
 
 
 def resolve_user_by_token(db: Session, token: str) -> CurrentUser:

@@ -11,7 +11,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import errors as E
-from app.core.deps import CurrentUser
+from app.core.deps import CurrentUser, invalidate_permission_cache
 from app.core.security import (
     hash_password,
     is_masked,
@@ -173,6 +173,8 @@ def update_user(db: Session, user_id: int, payload: dict[str, Any], operator: Cu
 
     user.version = (user.version or 1) + 1
     db.flush()
+    # 角色/状态变更后立即失效该用户的权限缓存（TTL 兜底，不依赖过期时间）
+    invalidate_permission_cache(user.id)
     return user
 
 
@@ -207,6 +209,7 @@ def delete_user(db: Session, user_id: int, operator: CurrentUser) -> None:
         _ensure_not_last_super(db, exclude_user_id=user.id)
     user.deleted_at = now()
     user.status = 0
+    invalidate_permission_cache(user.id)
 
 
 def reset_password(db: Session, user_id: int, new_password: str) -> None:
@@ -280,6 +283,8 @@ def _sync_role_permissions(db: Session, role: SysRole, codes: list[str]) -> None
     db.execute(sys_role_permission.delete().where(sys_role_permission.c.role_id == role.id))
     for perm in perms:
         db.execute(sys_role_permission.insert().values(role_id=role.id, permission_id=perm.id))
+    # 角色权限矩阵变化影响所有持有该角色的用户，直接全清（条目少，成本可忽略）
+    invalidate_permission_cache()
 
 
 def create_role(db: Session, payload: dict[str, Any]) -> SysRole:

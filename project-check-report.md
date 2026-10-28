@@ -431,6 +431,19 @@
 2. 跑测试的前置条件变成「MySQL 可连接」——测试库自动创建，但服务端仍需可用；CI 需准备 MySQL 服务。
 3. `conftest` 首次运行会 drop/create 测试库全部表（约 3 秒），如需并行跑测试需改用 `<DB>_test_<worker>` 分库。
 
+### 批次 2（P1，无需新增依赖）—— 已完成，2026-10-28
+
+| 条目 | 结论 | 关键改动 |
+|---|---|---|
+| RISK-002 路由动态挂载 | ✅ resolved | `app/api/v1/router.py` 改为 13 个模块显式 import + `include_router`，漏挂从「warning 后静默 404」变成启动即失败；新增 `tests/test_router_mount.py`（模块清单有序断言 + 子路由全部挂载断言） |
+| RISK-003 每请求查权限 | ✅ resolved | `core/deps.py` 增加权限码 TTL 缓存（60s）+ `invalidate_permission_cache()`；超管共用一份「全量权限码」缓存（`/auth/me` 契约不变）；角色权限矩阵变更、用户角色/状态变更、删用户均显式失效；新增 `tests/test_permission_cache.py`（3 项） |
+| RISK-008 列表请求竞态 | ✅ resolved | `composables/usePagedList.ts` 加请求序号（先发后到的响应直接丢弃，不再覆盖新结果）；`DefaultLayout.vue` keep-alive 的 key 由 `route.fullPath` 改为 `route.name`，带 query 变化不再新占缓存名额 |
+| RISK-012 traceId 断链 | ✅ resolved | `api/request.ts` 新增 `withTrace()`，业务码错误、403、5xx、4xx 的提示统一附「追踪码 xxx」，用户截图即可定位后端日志 |
+
+**验证**（实测）：`ruff check` 全通过；`pytest` 全量通过（含新增 5 项）；`npm run type-check` 通过。
+
+**过程中发现并修正**：把超管权限改为「返回空集」会破坏 `/auth/me` 的 `permissions` 契约（`test_api_flow` 立即失败）——已改为「超管共用全量缓存」，契约与性能兼得。这也说明「接口契约必须有测试兜住」这条建议（RISK-006）不是纸面功夫。
+
 ---
 
 ## 附录

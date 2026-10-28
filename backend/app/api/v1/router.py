@@ -1,47 +1,60 @@
 """v1 路由聚合器。
 
-按模块拆分文件，统一挂载到 `/api/v1`；模块缺失时跳过并记录警告，
-保证工程在增量开发过程中始终可启动。
+显式逐模块注册：`importlib` 动态挂载会在模块改名/循环导入时只记 warning 后
+静默跳过，接口 404 却无人报警（编译期、类型检查、单测都发现不了）。
+现在缺一个模块就是 `ImportError`，启动即失败；另有 `assert_all_mounted()`
+供启动期与单测做「前缀齐全」断言。
 """
 
 from __future__ import annotations
 
-import importlib
-
 from fastapi import APIRouter
 
-from app.core.logging import get_logger
-
-logger = get_logger(__name__)
+from app.api.v1 import (
+    ai,
+    alerts,
+    analysis,
+    auth,
+    collect,
+    dashboard,
+    dispatch,
+    keywords,
+    moderation,
+    posts,
+    reports,
+    search,
+    system,
+)
 
 api_router = APIRouter()
 
 #: 模块名 -> 说明（顺序即 OpenAPI 中的展示顺序）
-MODULES: list[tuple[str, str]] = [
-    ("auth", "认证与身份"),
-    ("system", "系统管理：用户/角色/权限/配置/日志"),
-    ("keywords", "舆情关键词与触发规则"),
-    ("collect", "数据采集与导入任务"),
-    ("posts", "舆情监控列表与处置"),
-    ("moderation", "内容审核：审核流水与人工复核"),
-    ("analysis", "情感分析 / 聚类 / 传播图谱 / 向量"),
-    ("dashboard", "数据看板"),
-    ("search", "关键词与语义搜索"),
-    ("alerts", "预警中心"),
-    ("dispatch", "派单、归档与复盘"),
-    ("reports", "报表中心与导出"),
-    ("ai", "快捷 AI 问答与消息中心"),
+MODULES: list[tuple[str, str, APIRouter]] = [
+    ("auth", "认证与身份", auth.router),
+    ("system", "系统管理：用户/角色/权限/配置/日志", system.router),
+    ("keywords", "舆情关键词与触发规则", keywords.router),
+    ("collect", "数据采集与导入任务", collect.router),
+    ("posts", "舆情监控列表与处置", posts.router),
+    ("moderation", "内容审核：审核流水与人工复核", moderation.router),
+    ("analysis", "情感分析 / 聚类 / 传播图谱 / 向量", analysis.router),
+    ("dashboard", "数据看板", dashboard.router),
+    ("search", "关键词与语义搜索", search.router),
+    ("alerts", "预警中心", alerts.router),
+    ("dispatch", "派单、归档与复盘", dispatch.router),
+    ("reports", "报表中心与导出", reports.router),
+    ("ai", "快捷 AI 问答与消息中心", ai.router),
 ]
 
-for _name, _desc in MODULES:
-    try:
-        _module = importlib.import_module(f"app.api.v1.{_name}")
-    except ModuleNotFoundError as exc:
-        logger.warning("路由模块尚未实现，已跳过", extra={"module": _name, "reason": str(exc)})
-        continue
-    _router: APIRouter = getattr(_module, "router", None)  # type: ignore[assignment]
-    if _router is None:
-        logger.warning("路由模块缺少 router 对象，已跳过", extra={"module": _name})
-        continue
+for _name, _desc, _router in MODULES:
     api_router.include_router(_router)
-    logger.debug("已挂载路由模块", extra={"module": _name, "desc": _desc})
+
+
+def expected_prefixes() -> set[str]:
+    """全部模块应暴露的接口前缀（供启动期与测试断言）。"""
+    prefixes: set[str] = set()
+    for _name, _desc, _router in MODULES:
+        for route in _router.routes:
+            path = getattr(route, "path", "")
+            if path:
+                prefixes.add(path)
+    return prefixes

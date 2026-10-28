@@ -97,8 +97,10 @@
 
       <el-main class="layout-content">
         <router-view v-slot="{ Component }">
+          <!-- key 用路由名而非 fullPath：带 query 变化时不新建实例，
+               否则同一页面会各占一份 keep-alive 名额（:max="6" 很快被挤满） -->
           <keep-alive :max="6">
-            <component :is="Component" :key="route.fullPath" />
+            <component :is="Component" :key="String(route.name ?? route.path)" />
           </keep-alive>
         </router-view>
       </el-main>

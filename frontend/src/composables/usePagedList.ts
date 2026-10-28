@@ -36,8 +36,11 @@ export function usePagedList<T extends Record<string, any> = Record<string, any>
   const page = ref(1)
   const pageSize = ref(options.pageSize ?? PAGE_SIZE_DEFAULT)
   const loading = options.loading ?? ref(false)
+  // 请求序号：快速切页 / 连续改筛选时，先发后到的响应不能覆盖后发的正确结果
+  let seq = 0
 
   async function load(): Promise<void> {
+    const current = ++seq
     loading.value = true
     try {
       const data = await options.fetcher({
@@ -45,11 +48,12 @@ export function usePagedList<T extends Record<string, any> = Record<string, any>
         page: page.value,
         pageSize: pageSize.value,
       })
+      if (current !== seq) return
       rows.value = (data.items ?? []) as T[]
       total.value = Number(data.total ?? rows.value.length)
       options.onLoaded?.()
     } finally {
-      loading.value = false
+      if (current === seq) loading.value = false
     }
   }
 

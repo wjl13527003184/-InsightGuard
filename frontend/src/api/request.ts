@@ -55,6 +55,16 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * 错误提示统一附追踪码。
+ *
+ * 后端每个响应都带 `traceId`（并写入 `X-Trace-Id` 与结构化日志），但此前只有
+ * `ApiError` 里存着、界面从不展示，用户报「保存失败」时无法定位到具体请求。
+ */
+function withTrace(message: string, traceId?: string): string {
+  return traceId ? `${message}（追踪码 ${traceId}）` : message
+}
+
 /** 刷新凭证已失效：必须重新登录 */
 export class SessionExpiredError extends Error {
   constructor(message = '登录状态已过期，请重新登录') {
@@ -266,7 +276,7 @@ service.interceptors.response.use(
     if (response.config.responseType === 'blob') return response
     const body = response.data as ApiResponse
     if (body && typeof body.code === 'number' && body.code !== 0) {
-      ElMessage.error(body.message || '请求失败')
+      ElMessage.error(withTrace(body.message || '请求失败', body.traceId))
       return Promise.reject(new ApiError(body.code, body.message, body.traceId))
     }
     return response
@@ -299,13 +309,13 @@ service.interceptors.response.use(
       return Promise.reject(new ApiError(body?.code ?? 40100, message, body?.traceId))
     }
     if (status === 403) {
-      ElMessage.error(message || '无权限执行该操作')
+      ElMessage.error(withTrace(message || '无权限执行该操作', body?.traceId))
       return Promise.reject(new ApiError(body?.code ?? 40301, message, body?.traceId))
     }
     if (status && status >= 500) {
-      ElMessage.error(message || '服务异常，请稍后重试')
+      ElMessage.error(withTrace(message || '服务异常，请稍后重试', body?.traceId))
     } else if (status) {
-      ElMessage.error(message)
+      ElMessage.error(withTrace(message, body?.traceId))
     } else {
       ElMessage.error('网络连接失败，请检查后端服务是否已启动')
     }
